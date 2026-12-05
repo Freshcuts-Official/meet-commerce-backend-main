@@ -14,6 +14,8 @@ describe('account deletion', () => {
     expect(params).toEqual(['u1'])
     expect(sql).toMatch(/UPDATE addresses\s+SET deleted_at = NOW\(\)/)
     expect(sql).toMatch(/DELETE FROM fcm_tokens WHERE user_id = \$1/)
+    expect(sql).toMatch(/DELETE FROM rider_documents WHERE rider_id = \$1/)
+    expect(sql).toMatch(/UPDATE rider_profiles[\s\S]*bank_account_number = NULL/)
     expect(sql).toMatch(/is_active = false/)
     expect(sql).not.toMatch(/orders|payments/)
   })

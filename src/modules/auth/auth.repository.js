@@ -131,6 +131,16 @@ export class AuthRepository {
          WHERE user_id = $1 AND deleted_at IS NULL
        ), tokens AS (
          DELETE FROM fcm_tokens WHERE user_id = $1
+       ), docs AS (
+         DELETE FROM rider_documents WHERE rider_id = $1
+       ), rider AS (
+         UPDATE rider_profiles
+         SET vehicle_type = NULL, vehicle_number = NULL, license_url = NULL,
+             aadhar_url = NULL, current_lat = NULL, current_lng = NULL,
+             bank_account_number = NULL, bank_ifsc = NULL, bank_name = NULL,
+             business_upi_id = NULL, is_approved = false, is_online = false,
+             updated_at = NOW()
+         WHERE user_id = $1
        )
        UPDATE users
        SET is_active = false,
