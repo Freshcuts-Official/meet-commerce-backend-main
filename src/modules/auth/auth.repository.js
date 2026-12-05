@@ -121,8 +121,18 @@ export class AuthRepository {
    * @param {string} userId
    */
   async deleteUser(userId) {
+    // One statement, so deletion is all-or-nothing. Must match what
+    // https://freshcuts.in/account-deletion promises. Orders and payments
+    // are kept (tax law).
     await query(
-      `UPDATE users
+      `WITH addr AS (
+         UPDATE addresses
+         SET deleted_at = NOW(), is_default = false
+         WHERE user_id = $1 AND deleted_at IS NULL
+       ), tokens AS (
+         DELETE FROM fcm_tokens WHERE user_id = $1
+       )
+       UPDATE users
        SET is_active = false,
            name = NULL,
            email = NULL,
