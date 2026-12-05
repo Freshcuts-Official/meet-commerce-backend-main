@@ -5,6 +5,9 @@ x-backend-service: &backend-service
   restart: unless-stopped
   env_file:
     - ./deploy/production/app.env
+  volumes:
+    # Self-hosted media (images/videos). Served by the host nginx at /media/.
+    - ${MEDIA_DATA_DIR:-/srv/bakaloo/uploads}:/app/uploads
   environment:
     NODE_ENV: production
     HOST: 0.0.0.0

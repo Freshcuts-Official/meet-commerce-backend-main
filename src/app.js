@@ -37,6 +37,8 @@ export const buildApp = async () => {
   // ─── PLUGINS (order matters) ────────────────────────────
   await app.register(import("./plugins/errorHandler.plugin.js"));
   await app.register(import("./plugins/cors.plugin.js"));
+  // Empty JSON body → {} (see the plugin). Must precede every route.
+  await app.register(import("./plugins/json-body.plugin.js"));
   await app.register(import("./plugins/helmet.plugin.js"));
   // Captures the exact raw request bytes onto `request.rawBody` for any
   // route registered with `config: { rawBody: true }` (both Razorpay
@@ -367,6 +369,14 @@ export const buildApp = async () => {
     prefix: "/api/v1/support-settings",
   });
 
+  // Footer tile (public) — dashboard-controlled centre tile of the app's
+  // bottom navigation. No auth.
+  const { publicFooterTileRoutes } =
+    await import("./modules/footer-tile-settings/footer-tile-settings.routes.js");
+  await app.register(publicFooterTileRoutes, {
+    prefix: "/api/v1/footer-tile",
+  });
+
   // Shops — multi-vendor system
   await app.register(import("./modules/shops/shops.routes.js"), {
     prefix: "/api/v1/shops",
@@ -583,6 +593,13 @@ export const buildApp = async () => {
     await import("./modules/support-settings/support-settings.routes.js");
   await app.register(adminSupportSettingsRoutes, {
     prefix: "/api/v1/admin/support-settings",
+  });
+
+  // Footer tile (admin)
+  const { adminFooterTileRoutes } =
+    await import("./modules/footer-tile-settings/footer-tile-settings.routes.js");
+  await app.register(adminFooterTileRoutes, {
+    prefix: "/api/v1/admin/footer-tile",
   });
 
   // Order Notification Settings (admin) — per-lifecycle-event editable

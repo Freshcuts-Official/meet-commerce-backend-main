@@ -33,7 +33,7 @@ export const createShopSchema = z.object({
   lat: z.number().min(-90).max(90),
   lng: z.number().min(-180).max(180),
   serviceable_pincodes: serviceablePincodesField.default([]),
-  delivery_radius_km: z.number().min(0.5).max(100).default(5.0),
+  delivery_radius_km: z.number().min(0.5).max(5000).default(5.0),
   // When true, this shop is matchable ONLY via serviceable_pincodes —
   // delivery_radius_km is never used as a fallback match (migration 086).
   pincode_only: z.boolean().default(false),
@@ -63,7 +63,7 @@ export const updateShopSchema = z.object({
   lat: z.number().min(-90).max(90).optional(),
   lng: z.number().min(-180).max(180).optional(),
   serviceable_pincodes: serviceablePincodesField.optional(),
-  delivery_radius_km: z.number().min(0.5).max(100).optional(),
+  delivery_radius_km: z.number().min(0.5).max(5000).optional(),
   pincode_only: z.boolean().optional(),
   is_active: z.boolean().optional(),
   is_verified: z.boolean().optional(),

@@ -5,6 +5,7 @@ import {
 import { logAdminActivity } from '../../../utils/activityLogger.js'
 import { cacheDeletePattern } from '../../../utils/cache.js'
 import { cloudinary, extractCloudinaryAssetInfo } from '../../../config/cloudinary.js'
+import { deleteLocalAsset } from '../../../utils/local-storage.js'
 import { env } from '../../../config/env.js'
 import { logger } from '../../../config/logger.js'
 import { UploadsService } from '../../uploads/uploads.service.js'
@@ -248,6 +249,9 @@ export class ThemeTabsService {
     const updated = await this.update(id, { image_url: uploaded.url }, adminId, ip)
 
     const oldAsset = extractCloudinaryAssetInfo(existing.image_url)
+    if (!oldAsset?.publicId && existing.image_url) {
+      await deleteLocalAsset(existing.image_url).catch(() => {})
+    }
     if (oldAsset?.publicId) {
       try {
         await cloudinary.uploader.destroy(oldAsset.publicId)

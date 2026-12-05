@@ -20,7 +20,7 @@ export const STORE_INFO = {
     'Surat - 394101, Gujarat',
   ],
   gstNo: '24ABFFB1171P1ZD',
-  phone: '+91 99249 90627',
+  phone: '+91 96666 98880',
   logoPath: path.join(__dirname, '..', 'assets', 'freshcuts-logo.png'),
   // PDFKit's standard 14 fonts (Helvetica etc.) have no ₹ glyph — they mangle
   // it into a stray "1"-like symbol. This variable font (already used by the

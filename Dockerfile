@@ -11,8 +11,11 @@ FROM node:20-alpine AS runner
 WORKDIR /app
 ENV NODE_ENV=production
 
-# Security: run as non-root
-RUN addgroup -S appgroup && adduser -S appuser -G appgroup
+# ffmpeg: H.264 transcode of uploaded videos (self-hosted media storage)
+RUN apk add --no-cache ffmpeg
+
+# Security: run as non-root (fixed uid/gid so the bind-mounted media dir can be chowned)
+RUN addgroup -S -g 1500 appgroup && adduser -S -u 1500 -G appgroup appuser
 
 # Copy dependencies and source
 COPY --from=deps /app/node_modules ./node_modules
@@ -22,7 +25,7 @@ COPY . .
 RUN rm -rf .env .env.example tests/ .github/ .vscode/ *.md
 
 # Set ownership
-RUN chown -R appuser:appgroup /app
+RUN mkdir -p /app/uploads && chown -R appuser:appgroup /app
 USER appuser
 
 # Expose port (matches Fastify listen port)

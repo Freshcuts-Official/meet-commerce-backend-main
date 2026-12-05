@@ -32,7 +32,7 @@ export class UploadsController {
       return reply.code(200).send(success(result, 'Image uploaded'))
     } catch (err) {
       request.log.error({ err }, 'Image upload failed in controller')
-      return reply.code(400).send(error('Failed to upload image. Check cloud provider credentials.', 'UPLOAD_FAILED'))
+      return reply.code(400).send(error('Failed to upload image.', 'UPLOAD_FAILED'))
     }
   }
 
@@ -59,7 +59,7 @@ export class UploadsController {
       return reply.code(200).send(success(result, 'Video uploaded'))
     } catch (err) {
       request.log.error({ err }, 'Video upload failed in controller')
-      return reply.code(400).send(error('Failed to upload video. Check cloud provider credentials.', 'UPLOAD_FAILED'))
+      return reply.code(400).send(error('Failed to upload video.', 'UPLOAD_FAILED'))
     }
   }
 
@@ -93,7 +93,7 @@ export class UploadsController {
       }
     } catch (err) {
       request.log.error({ err }, 'Multiple image upload failed in controller')
-      return reply.code(400).send(error('Failed to upload images. Check cloud provider credentials.', 'UPLOAD_FAILED'))
+      return reply.code(400).send(error('Failed to upload images.', 'UPLOAD_FAILED'))
     }
 
     if (results.length === 0) {

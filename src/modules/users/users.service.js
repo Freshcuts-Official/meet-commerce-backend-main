@@ -2,6 +2,7 @@ import { logger } from '../../config/logger.js'
 import { env } from '../../config/env.js'
 import { buildCloudinaryUrl, normalizeCloudinaryDeliveryUrl } from '../../config/cloudinary.js'
 import { uploadImageWithCloudinaryFallback } from '../../utils/cloudinary-upload.js'
+import { isLocalStorageEnabled, saveImage } from '../../utils/local-storage.js'
 
 /**
  * Users service — business logic for user management
@@ -41,6 +42,11 @@ export class UsersService {
    */
   async uploadAvatar(userId, fileStream) {
     try {
+      if (isLocalStorageEnabled()) {
+        const saved = await saveImage(fileStream, { folder: 'avatars' })
+        const localUser = await this.repo.updateAvatar(userId, saved.url)
+        return { success: true, avatar_url: this._normalizeUserMedia(localUser).avatar_url }
+      }
       const result = await uploadImageWithCloudinaryFallback(fileStream, {
         folder: `${env.CLOUDINARY_FOLDER}/avatars`,
         public_id: `user_${userId}`,

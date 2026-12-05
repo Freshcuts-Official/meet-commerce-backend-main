@@ -1,5 +1,9 @@
 import { query, getClient } from '../../../config/database.js'
 import { redis } from '../../../config/redis.js'
+
+// A rider is any user holding a rider profile. Accounts are multi-role (the
+// app decides the acting role at login), so `users.role` can stay CUSTOMER.
+const IS_RIDER_USER = `(u.role = 'RIDER' OR EXISTS (SELECT 1 FROM rider_profiles rpr WHERE rpr.user_id = u.id))`
 import { OPEN_ASSIGNMENT_STATUSES, sqlInList } from '../../../constants/delivery-statuses.js'
 
 export class AdminRidersRepository {
@@ -13,7 +17,7 @@ export class AdminRidersRepository {
    */
   async findAll({ offset, limit, search, status, sortBy = 'created_at', sortOrder = 'DESC', shopId = null }) {
     const params = []
-    const clauses = ["u.role = 'RIDER'"]
+    const clauses = [IS_RIDER_USER]
     let idx = 1
 
     if (shopId) {
@@ -75,7 +79,7 @@ export class AdminRidersRepository {
               ) AS is_busy
        FROM users u
        LEFT JOIN rider_profiles rp ON rp.user_id = u.id
-       WHERE u.id = $1 AND u.role = 'RIDER'`,
+       WHERE u.id = $1 AND ${IS_RIDER_USER}`,
       [riderId]
     )
     return rider || null
@@ -274,7 +278,7 @@ export class AdminRidersRepository {
 
   async riderExists(riderId) {
     const { rows } = await query(
-      `SELECT 1 FROM users WHERE id = $1 AND role = 'RIDER' LIMIT 1`,
+      `SELECT 1 FROM users u WHERE u.id = $1 AND ${IS_RIDER_USER} LIMIT 1`,
       [riderId]
     )
     return rows.length > 0
@@ -311,7 +315,7 @@ export class AdminRidersRepository {
               rp.vehicle_type, rp.vehicle_number, rp.is_approved, rp.is_online
        FROM users u
        LEFT JOIN rider_profiles rp ON rp.user_id = u.id
-       WHERE u.role = 'RIDER'
+       WHERE ${IS_RIDER_USER}
          AND regexp_replace(u.phone, '\\D', '', 'g') IN ($1, '91' || $1::text)
        LIMIT 1`,
       [normalizedPhone]

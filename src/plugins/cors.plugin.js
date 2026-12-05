@@ -36,10 +36,15 @@ async function corsPlugin(fastify) {
   //   - bakaloo.in and any subdomain (www, api, dash, etc.)
   //   - shotlin.in and any subdomain
   //   - *.vercel.app preview/production deployments
-  const allowedHostSuffixes = ['bakaloo.in', 'shotlin.in', 'vercel.app']
+  const allowedHostSuffixes = ['freshcuts.in', 'bakaloo.in', 'shotlin.in', 'vercel.app']
   const allowedProductionOrigins = new Set(['https://dash.fc.opslin.com'])
 
+  // CORS_ORIGINS containing "*" opens the API to any website origin. Safe here
+  // because auth uses Authorization bearer tokens, not cookies.
+  const allowAnyOrigin = configuredOrigins.includes('*')
+
   function isOriginAllowed(origin) {
+    if (allowAnyOrigin) return true
     // Non-browser requests (curl, server-to-server) send no Origin header.
     if (!origin) return true
     if (allowSet.has(origin)) return true

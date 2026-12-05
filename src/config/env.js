@@ -76,7 +76,13 @@ const envSchema = z.object({
   RAZORPAY_WEBHOOK_SECRET: z.string().optional(),
   RAZORPAY_CURRENCY: z.string().default('INR'),
 
-  // Cloudinary
+  // Media storage: 'local' = self-hosted files under MEDIA_ROOT served by nginx at
+  // PUBLIC_MEDIA_BASE_URL; 'cloudinary' = legacy provider.
+  STORAGE_DRIVER: z.enum(['local', 'cloudinary']).default('cloudinary'),
+  MEDIA_ROOT: z.string().default('/app/uploads'),
+  PUBLIC_MEDIA_BASE_URL: z.string().default('http://localhost:4500/media'),
+
+  // Cloudinary (legacy; still read for existing Cloudinary URLs in the DB)
   CLOUDINARY_CLOUD_NAME: z.string().optional(),
   CLOUDINARY_API_KEY: z.string().optional(),
   CLOUDINARY_API_SECRET: z.string().optional(),

@@ -1,6 +1,7 @@
 import { v2 as cloudinary } from 'cloudinary'
 import { env } from './env.js'
 import { logger } from './logger.js'
+import { localImageVariantUrl, parseLocalMediaUrl } from '../utils/local-storage.js'
 
 const DEFAULT_DELIVERY_TRANSFORM = {
   fetch_format: 'auto',
@@ -40,6 +41,8 @@ function extractCloudinaryUrlCandidate(value) {
 
 export function extractCloudinaryAssetInfo(source) {
   if (!source) return null
+  // Self-hosted media is not a Cloudinary asset (callers delete it via deleteStoredAsset).
+  if (typeof source === 'string' && parseLocalMediaUrl(source)) return null
 
   if (typeof source === 'object' && source !== null) {
     const publicId = source.publicId || source.public_id
@@ -147,6 +150,8 @@ export function buildCloudinaryVariants(source, profiles = ['thumb', 'card', 'de
 }
 
 export function normalizeCloudinaryDeliveryUrl(source, profile = 'default') {
+  const local = typeof source === 'string' ? localImageVariantUrl(source, profile) : null
+  if (local) return local
   const asset = extractCloudinaryAssetInfo(source)
   if (!asset) {
     return typeof source === 'string' ? source : null

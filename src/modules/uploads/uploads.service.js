@@ -6,6 +6,23 @@ import {
   cloudinary,
 } from '../../config/cloudinary.js'
 import { uploadImageWithCloudinaryFallback } from '../../utils/cloudinary-upload.js'
+import {
+  deleteLocalAsset,
+  isLocalStorageEnabled,
+  saveImage,
+  saveRawFile,
+  saveVideo,
+} from '../../utils/local-storage.js'
+
+// Callers pass Cloudinary-style folders such as `meet-commerce/products`; local
+// storage drops that provider prefix so files land under e.g. `products/`.
+function localFolder(folder, fallback) {
+  if (!folder) return fallback
+  const parts = `${folder}`.split('/').filter(Boolean)
+  const prefixes = new Set([env.CLOUDINARY_FOLDER, 'grocery-app', 'bakaloo'])
+  while (parts.length > 1 && prefixes.has(parts[0])) parts.shift()
+  return parts.join('/') || fallback
+}
 
 /**
  * Uploads service — Cloudinary image management
@@ -18,6 +35,9 @@ export class UploadsService {
    * @returns {Promise<{ url: string, publicId: string }>}
    */
   async uploadImage(fileStream, { folder, publicId } = {}) {
+    if (isLocalStorageEnabled()) {
+      return saveImage(fileStream, { folder: localFolder(folder, 'products') })
+    }
     try {
       const result = await uploadImageWithCloudinaryFallback(fileStream, {
         folder: folder || `${env.CLOUDINARY_FOLDER}/products`,
@@ -50,6 +70,9 @@ export class UploadsService {
   }
 
   async uploadFile(fileBuffer, filename, folder = 'bakaloo/theme-assets') {
+    if (isLocalStorageEnabled()) {
+      return saveRawFile(fileBuffer, filename, localFolder(folder, 'theme-assets'))
+    }
     const safeFilename = `${filename || 'asset'}`
       .trim()
       .replace(/[^\w.-]+/g, '_')
@@ -77,6 +100,9 @@ export class UploadsService {
    * @returns {Promise<{ url: string, publicId: string, duration: number|null, format: string|null, bytes: number|null }>}
    */
   async uploadVideo(fileStream, { folder, publicId } = {}) {
+    if (isLocalStorageEnabled()) {
+      return saveVideo(fileStream, { folder: localFolder(folder, 'evidence') })
+    }
     try {
       const result = await new Promise((resolve, reject) => {
         const uploadStream = cloudinary.uploader.upload_stream(
@@ -117,6 +143,10 @@ export class UploadsService {
    * @param {string} publicId
    */
   async deleteImage(publicId) {
+    if (isLocalStorageEnabled() && !`${publicId}`.includes('res.cloudinary.com')) {
+      const local = await deleteLocalAsset(publicId)
+      if (local.success) return local
+    }
     try {
       const result = await cloudinary.uploader.destroy(publicId)
       logger.info({ publicId, result: result.result }, 'Image deleted from Cloudinary')

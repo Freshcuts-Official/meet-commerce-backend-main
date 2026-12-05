@@ -49,7 +49,13 @@ async function errorHandlerPlugin(fastify) {
     if (statusCode < 500 && isTrustedAuthStatus) {
       return reply.code(statusCode).send({
         success: false,
-        message,
+        // Framework errors (FST_ERR_*) describe our HTTP plumbing, not
+        // anything a customer can act on — never send that text out.
+        // SyntaxError = the JSON parser rejecting a malformed body.
+        message: error instanceof SyntaxError ||
+          (typeof code === 'string' && code.startsWith('FST_ERR_'))
+          ? 'Something went wrong with that request. Please try again.'
+          : message,
         code: code || 'ERROR',
       })
     }

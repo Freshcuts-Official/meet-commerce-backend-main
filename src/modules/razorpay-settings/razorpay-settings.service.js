@@ -165,7 +165,11 @@ export class RazorpaySettingsService {
     try {
       const client = new Razorpay({ key_id: trimmedId, key_secret: trimmedSecret })
       await Promise.race([
-        client.orders.all({ count: 1 }),
+        // customers.all is a cheap, authenticated read that answers in ~0.3s.
+        // orders.all/payments.all list endpoints can stall for 20s+ on fresh
+        // Razorpay accounts (their side), which showed up as a false
+        // "Network timeout" even though the keys were valid.
+        client.customers.all({ count: 1 }),
         new Promise((_, reject) =>
           setTimeout(() => reject(Object.assign(new Error('Network timeout'), { code: 'ETIMEDOUT' })), REQUEST_TIMEOUT_MS)
         ),

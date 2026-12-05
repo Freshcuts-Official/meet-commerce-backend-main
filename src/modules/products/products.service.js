@@ -7,6 +7,7 @@ import {
   extractCloudinaryAssetInfo,
   normalizeCloudinaryDeliveryUrl,
 } from "../../config/cloudinary.js";
+import { deleteLocalAsset } from "../../utils/local-storage.js";
 import { AllocationService } from "../allocation/allocation.service.js";
 import { AllocationRepository } from "../allocation/allocation.repository.js";
 import { logAdminActivity } from "../../utils/activityLogger.js";
@@ -873,7 +874,10 @@ export class ProductsService {
 
     for (const url of orphaned) {
       const asset = extractCloudinaryAssetInfo(url);
-      if (!asset?.publicId) continue;
+      if (!asset?.publicId) {
+        await deleteLocalAsset(url).catch(() => {});
+        continue;
+      }
       try {
         await cloudinary.uploader.destroy(asset.publicId);
       } catch (err) {
