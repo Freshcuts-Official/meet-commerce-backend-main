@@ -319,9 +319,9 @@ export class WalletRepository {
    */
   async getRecentPaidOrderAmounts(userId, limit = 10) {
     const { rows } = await query(
-      `SELECT order_number, total_amount
+      `SELECT order_number, total_payable AS total_amount
        FROM orders
-       WHERE user_id = $1 AND payment_status = 'PAID'
+       WHERE customer_id = $1 AND payment_status = 'PAID'
        ORDER BY created_at DESC
        LIMIT $2`,
       [userId, limit]

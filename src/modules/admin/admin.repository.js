@@ -10,7 +10,7 @@ export class AdminRepository {
     const [users, orders, revenue, products, riders, todayOrders] = await Promise.all([
       query('SELECT COUNT(*) as total FROM users'),
       query('SELECT COUNT(*) as total FROM orders'),
-      query("SELECT COALESCE(SUM(total_amount), 0) as total FROM orders WHERE payment_status = 'PAID'"),
+      query("SELECT COALESCE(SUM(total_payable), 0) as total FROM orders WHERE payment_status = 'PAID'"),
       query('SELECT COUNT(*) as total FROM products WHERE is_available = true'),
       query('SELECT COUNT(*) as total FROM rider_profiles'),
       query("SELECT COUNT(*) as total FROM orders WHERE created_at::date = CURRENT_DATE"),
@@ -105,7 +105,7 @@ export class AdminRepository {
       query('SELECT COUNT(*) as total FROM users'),
       query(`SELECT COUNT(*) as total FROM users ${dateFilterUsers}`, params),
       query(
-        `SELECT COUNT(DISTINCT user_id) as total FROM orders WHERE status != 'CANCELLED' ${dateFilter}`,
+        `SELECT COUNT(DISTINCT customer_id) as total FROM orders WHERE status != 'CANCELLED' ${dateFilter}`,
         params
       ),
       query('SELECT role, COUNT(*) as count FROM users GROUP BY role'),
@@ -203,8 +203,8 @@ export class AdminRepository {
     const [totalOrders, completedOrders, revenue, avgOrderValue] = await Promise.all([
       query(`SELECT COUNT(*) as total FROM orders ${dateFilter}`, params),
       query(`SELECT COUNT(*) as total FROM orders ${dateFilter ? dateFilter + ' AND' : 'WHERE'} status = 'DELIVERED'`, params),
-      query(`SELECT COALESCE(SUM(total_amount), 0) as total FROM orders ${dateFilter ? dateFilter + ' AND' : 'WHERE'} payment_status = 'PAID'`, params),
-      query(`SELECT COALESCE(AVG(total_amount), 0) as avg FROM orders ${dateFilter}`, params),
+      query(`SELECT COALESCE(SUM(total_payable), 0) as total FROM orders ${dateFilter ? dateFilter + ' AND' : 'WHERE'} payment_status = 'PAID'`, params),
+      query(`SELECT COALESCE(AVG(total_payable), 0) as avg FROM orders ${dateFilter}`, params),
     ])
 
     return {

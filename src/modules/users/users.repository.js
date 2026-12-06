@@ -81,8 +81,8 @@ export class UsersRepository {
   async getStats(userId) {
     const { rows } = await query(
       `SELECT
-         (SELECT COUNT(*) FROM orders WHERE user_id = $1)::int AS total_orders,
-         (SELECT COALESCE(SUM(total_amount), 0) FROM orders WHERE user_id = $1 AND status = 'DELIVERED') AS total_spent,
+         (SELECT COUNT(*) FROM orders WHERE customer_id = $1)::int AS total_orders,
+         (SELECT COALESCE(SUM(total_payable), 0) FROM orders WHERE customer_id = $1 AND status = 'DELIVERED') AS total_spent,
          (SELECT loyalty_points FROM users WHERE id = $1) AS loyalty_points`,
       [userId]
     )

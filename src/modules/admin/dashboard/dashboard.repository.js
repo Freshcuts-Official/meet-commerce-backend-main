@@ -288,12 +288,12 @@ export class DashboardRepository {
            AND created_at >= $1${shopFilter}`, currentParams
       ),
       query(
-        `SELECT COALESCE(SUM(total_amount), 0) AS total
+        `SELECT COALESCE(SUM(total_payable), 0) AS total
          FROM orders WHERE payment_status = 'PAID' AND status != 'CANCELLED'
            AND created_at >= $1 AND created_at < $2${shopFilter2}`, previousParams
       ),
       query(
-        `SELECT COALESCE(SUM(total_amount), 0)::numeric AS rev
+        `SELECT COALESCE(SUM(total_payable), 0)::numeric AS rev
          FROM orders
          WHERE payment_status = 'PAID' AND status != 'CANCELLED'
            AND created_at >= $1${shopFilter}
@@ -377,13 +377,13 @@ export class DashboardRepository {
   async _customerStats(currentStart, previousStart, previousEnd, shopId = null) {
     if (shopId) {
       const [total, newCustomers, repeat] = await Promise.all([
-        query(`SELECT COUNT(DISTINCT user_id)::int AS total FROM orders WHERE shop_id = $1 AND status != 'CANCELLED'`, [shopId]),
-        query(`SELECT COUNT(DISTINCT user_id)::int AS total FROM orders WHERE shop_id = $1 AND status != 'CANCELLED' AND created_at >= $2`, [shopId, currentStart]),
+        query(`SELECT COUNT(DISTINCT customer_id)::int AS total FROM orders WHERE shop_id = $1 AND status != 'CANCELLED'`, [shopId]),
+        query(`SELECT COUNT(DISTINCT customer_id)::int AS total FROM orders WHERE shop_id = $1 AND status != 'CANCELLED' AND created_at >= $2`, [shopId, currentStart]),
         query(
           `SELECT COUNT(*)::int AS total FROM (
-             SELECT user_id FROM orders
+             SELECT customer_id FROM orders
              WHERE shop_id = $1 AND status != 'CANCELLED'
-             GROUP BY user_id HAVING COUNT(*) > 1
+             GROUP BY customer_id HAVING COUNT(*) > 1
            ) sub`,
           [shopId]
         ),
@@ -403,9 +403,9 @@ export class DashboardRepository {
       query(`SELECT COUNT(*)::int AS total FROM users WHERE role = 'CUSTOMER' AND created_at >= $1`, [currentStart]),
       query(
         `SELECT COUNT(*)::int AS total FROM (
-           SELECT user_id FROM orders
+           SELECT customer_id FROM orders
            WHERE status != 'CANCELLED'
-           GROUP BY user_id HAVING COUNT(*) > 1
+           GROUP BY customer_id HAVING COUNT(*) > 1
          ) sub`
       ),
     ])
