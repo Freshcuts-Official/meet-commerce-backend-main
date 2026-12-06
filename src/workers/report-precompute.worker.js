@@ -232,9 +232,9 @@ async function handleCustomerCohorts(params, { dbQuery }) {
     `SELECT
        DATE_TRUNC('month', u.created_at) AS cohort_month,
        COUNT(DISTINCT u.id) AS new_customers,
-       COUNT(DISTINCT o.user_id) AS ordered_customers
+       COUNT(DISTINCT o.customer_id) AS ordered_customers
      FROM users u
-     LEFT JOIN orders o ON o.user_id = u.id
+     LEFT JOIN orders o ON o.customer_id = u.id
        AND o.status = 'DELIVERED'
      WHERE u.role = 'customer'
      GROUP BY DATE_TRUNC('month', u.created_at)

@@ -249,7 +249,7 @@ export class PurchaseLimitsRepository {
          FROM orders o
          JOIN order_items oi ON oi.order_id = o.id
          JOIN products p ON p.id = oi.product_id
-        WHERE o.user_id = $1
+        WHERE o.customer_id = $1
           AND o.status NOT IN ('CANCELLED', 'REFUNDED')
           AND o.created_at >= NOW() - ($2 || ' days')::interval
           AND (

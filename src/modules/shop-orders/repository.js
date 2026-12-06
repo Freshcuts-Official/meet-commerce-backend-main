@@ -204,7 +204,7 @@ export class ShopOrdersRepository {
     const countSql = `
       SELECT COUNT(*)::int AS total
       FROM orders o
-      LEFT JOIN users u ON u.id = o.user_id
+      LEFT JOIN users u ON u.id = o.customer_id
       WHERE ${where}
     `
     const countResult = await query(countSql, params)
@@ -218,7 +218,7 @@ export class ShopOrdersRepository {
              ru.name AS rider_name,
              ru.phone AS rider_phone
       FROM orders o
-      LEFT JOIN users u  ON u.id  = o.user_id
+      LEFT JOIN users u  ON u.id  = o.customer_id
       LEFT JOIN users ru ON ru.id = o.rider_id
       WHERE ${where}
       ORDER BY o.created_at DESC
@@ -258,7 +258,7 @@ export class ShopOrdersRepository {
              ru.name AS rider_name,
              ru.phone AS rider_phone
       FROM orders o
-      LEFT JOIN users u  ON u.id  = o.user_id
+      LEFT JOIN users u  ON u.id  = o.customer_id
       LEFT JOIN users ru ON ru.id = o.rider_id
       WHERE ${where}
       ORDER BY o.created_at DESC
@@ -289,7 +289,7 @@ export class ShopOrdersRepository {
               ru.name AS rider_name,
               ru.phone AS rider_phone
          FROM orders o
-         LEFT JOIN users u  ON u.id  = o.user_id
+         LEFT JOIN users u  ON u.id  = o.customer_id
          LEFT JOIN users ru ON ru.id = o.rider_id
         WHERE o.id = $1 AND o.shop_id = $2`,
       [orderId, shopId]

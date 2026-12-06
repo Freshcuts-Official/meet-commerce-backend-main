@@ -42,10 +42,10 @@ export class ReviewsRepository {
   async checkUserOrder(userId, orderId, productId) {
     const { rows } = await query(
       `SELECT 1 FROM orders o
-       WHERE o.id = $1 AND o.user_id = $2 AND o.status = 'DELIVERED'
+       WHERE o.id = $1 AND o.customer_id = $2 AND o.status = 'DELIVERED'
        AND EXISTS (
-         SELECT 1 FROM jsonb_array_elements(o.items) AS item
-         WHERE item->>'productId' = $3
+         SELECT 1 FROM order_items oi
+         WHERE oi.order_id = o.id AND oi.product_id = $3::uuid
        )`,
       [orderId, userId, productId]
     )
@@ -63,12 +63,12 @@ export class ReviewsRepository {
                   AND r.product_id = $2
               ) AS has_review
        FROM orders o
-       WHERE o.user_id = $1
+       WHERE o.customer_id = $1
          AND o.status = 'DELIVERED'
          AND EXISTS (
            SELECT 1
-           FROM jsonb_array_elements(o.items) AS item
-           WHERE item->>'productId' = $2::text
+           FROM order_items oi
+           WHERE oi.order_id = o.id AND oi.product_id = $2::uuid
          )
        ORDER BY o.created_at DESC`,
       [userId, productId]

@@ -22,7 +22,7 @@ export class AdminAnalyticsRepository {
     const { rows: [summary] } = await query(
       `SELECT SUM(o.total_amount) AS total_revenue, COUNT(*)::int AS total_orders,
               AVG(o.total_amount) AS avg_order_value,
-              COUNT(DISTINCT o.user_id)::int AS unique_customers,
+              COUNT(DISTINCT o.customer_id)::int AS unique_customers,
               SUM(COALESCE(o.discount_amount, 0)) AS total_discounts
        FROM orders o ${dateFilter}`,
       params
@@ -57,7 +57,7 @@ export class AdminAnalyticsRepository {
       `SELECT p.id, p.name, p.thumbnail_url, c.name AS category,
               SUM(oi.quantity)::int AS units_sold,
               SUM(oi.total) AS revenue,
-              COUNT(DISTINCT o.user_id)::int AS unique_buyers,
+              COUNT(DISTINCT o.customer_id)::int AS unique_buyers,
               COALESCE(pv.views, 0)::int AS views,
               CASE WHEN COALESCE(pv.views, 0) > 0
                 THEN ROUND(SUM(oi.quantity)::numeric / pv.views * 100, 2) ELSE 0 END AS conversion_rate
@@ -96,7 +96,7 @@ export class AdminAnalyticsRepository {
          SELECT c.cohort_month, DATE_TRUNC('month', o.created_at) AS order_month,
                 COUNT(DISTINCT c.user_id)::int AS active_users
          FROM cohorts c
-         JOIN orders o ON o.user_id = c.user_id AND o.status = 'DELIVERED'${orderShopFilter}
+         JOIN orders o ON o.customer_id = c.user_id AND o.status = 'DELIVERED'${orderShopFilter}
          GROUP BY c.cohort_month, DATE_TRUNC('month', o.created_at)
        ),
        cohort_sizes AS (
@@ -315,7 +315,7 @@ export class AdminAnalyticsRepository {
       `SELECT COALESCE(NULLIF(TRIM(o.delivery_address->>'city'), ''), 'Unknown') AS area,
               COUNT(*)::int AS orders,
               SUM(o.total_amount) AS revenue,
-              COUNT(DISTINCT o.user_id)::int AS customers,
+              COUNT(DISTINCT o.customer_id)::int AS customers,
               AVG(o.total_amount) AS avg_order_value
        FROM orders o ${dateFilter}
        GROUP BY area
