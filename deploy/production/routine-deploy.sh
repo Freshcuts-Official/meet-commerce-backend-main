@@ -7,6 +7,9 @@
 #
 # Usage (from the server, as the `ubuntu` user):
 #   cd /opt/bakaloo/app && ./deploy/production/routine-deploy.sh
+#   ... routine-deploy.sh --check    # only show what would be deployed
+#
+# API_BASE overrides the public URL used for the checks at the end.
 #
 # What it does, in order:
 #   1. Shows what's about to change (current SHA vs. origin/main).
@@ -24,32 +27,50 @@ set -euo pipefail
 APP_DIR="/opt/bakaloo/app"
 COMPOSE="sudo docker compose --env-file deploy/production/infra.env -f docker-compose.prod.yml"
 BACKUP_DIR="/srv/bakaloo/backups"
-HEALTH_URL="https://api.fc.opslin.com/health/ready"
+API_BASE="${API_BASE:-https://api.freshcuts.in}"
+HEALTH_URL="${API_BASE}/health/ready"
+
+CHECK_ONLY=false
+case "${1:-}" in
+  "") ;;
+  --check) CHECK_ONLY=true ;;
+  *) echo "Usage: $0 [--check]"; exit 2 ;;
+esac
 
 cd "${APP_DIR}"
 
+# Run git as whoever owns the checkout (`ubuntu` or `bakalooops`, depending on
+# the server), so file ownership stays right and that user's GitHub key is used.
+GIT_USER=$(stat -c %U .git)
+as_git() { sudo -H -u "${GIT_USER}" git "$@"; }
+
 echo "=== Pre-flight ==="
-sudo -u bakalooops git fetch origin main
-CURRENT_SHA=$(sudo -u bakalooops git rev-parse --short HEAD)
-TARGET_SHA=$(sudo -u bakalooops git rev-parse --short origin/main)
+as_git fetch origin main
+CURRENT_SHA=$(as_git rev-parse --short HEAD)
+TARGET_SHA=$(as_git rev-parse --short origin/main)
 if [ "${CURRENT_SHA}" = "${TARGET_SHA}" ]; then
   echo "Already at origin/main (${CURRENT_SHA}) — nothing to deploy."
   exit 0
 fi
 echo "Deploying ${CURRENT_SHA} -> ${TARGET_SHA}"
-sudo -u bakalooops git log --oneline "${CURRENT_SHA}..${TARGET_SHA}"
+as_git log --oneline "${CURRENT_SHA}..${TARGET_SHA}"
 
-DIRTY=$(sudo -u bakalooops git status --porcelain -- . ':!deploy/production/app.env' ':!deploy/production/infra.env')
+DIRTY=$(as_git status --porcelain -- . ':!deploy/production/app.env' ':!deploy/production/infra.env')
 if [ -n "${DIRTY}" ]; then
   echo "Refusing to deploy: the server checkout has local changes that aren't app.env/infra.env:"
   echo "${DIRTY}"
   exit 1
 fi
 
+if [ "${CHECK_ONLY}" = true ]; then
+  echo "Check only: ready to deploy. Nothing was changed."
+  exit 0
+fi
+
 echo "=== Backup (best-effort — never blocks the deploy) ==="
 TIMESTAMP=$(date +%Y%m%d-%H%M%S)
 DUMP_FILE="${BACKUP_DIR}/pre-deploy-${TARGET_SHA}-${TIMESTAMP}.dump"
-if sudo docker exec freshcuts-postgres-1 sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc' | sudo -u bakalooops tee "${DUMP_FILE}" >/dev/null; then
+if sudo docker exec freshcuts-postgres-1 sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc' | sudo tee "${DUMP_FILE}" >/dev/null; then
   sudo chmod 600 "${DUMP_FILE}"
   echo "Backup: ${DUMP_FILE}"
 else
@@ -72,7 +93,7 @@ sudo ls -1t "${BACKUP_DIR}"/pre-deploy-*.dump 2>/dev/null | tail -n +6 | xargs -
 df -h / | tail -1
 
 echo "=== Deploy ==="
-sudo -u bakalooops git checkout -f -B main origin/main
+as_git checkout -f -B main origin/main
 ${COMPOSE} build api worker migrate
 ${COMPOSE} run --rm migrate
 ${COMPOSE} up -d api worker nginx
@@ -83,9 +104,9 @@ sleep 8
 ${COMPOSE} ps
 
 echo "--- source hash: disk vs containers ---"
-DISK_HASH=$(find src -type f | sort | xargs sha1sum | sha1sum)
-API_HASH=$(sudo docker exec freshcuts-api-1 sh -c 'cd /app && find src -type f | sort | xargs sha1sum | sha1sum')
-WORKER_HASH=$(sudo docker exec freshcuts-worker-1 sh -c 'cd /app && find src -type f | sort | xargs sha1sum | sha1sum')
+DISK_HASH=$(find src -type f | LC_ALL=C sort | xargs sha1sum | sha1sum)
+API_HASH=$(sudo docker exec freshcuts-api-1 sh -c 'cd /app && find src -type f | LC_ALL=C sort | xargs sha1sum | sha1sum')
+WORKER_HASH=$(sudo docker exec freshcuts-worker-1 sh -c 'cd /app && find src -type f | LC_ALL=C sort | xargs sha1sum | sha1sum')
 echo "disk:   ${DISK_HASH}"
 echo "api:    ${API_HASH}"
 echo "worker: ${WORKER_HASH}"
@@ -97,11 +118,11 @@ echo "--- health ---"
 curl -fsS "${HEALTH_URL}" && echo
 
 echo "--- public smoke ---"
-curl -s -o /dev/null -w "products: %{http_code}\n" "https://api.fc.opslin.com/api/v1/products?limit=1"
-curl -s -o /dev/null -w "categories: %{http_code}\n" "https://api.fc.opslin.com/api/v1/categories"
+curl -s -o /dev/null -w "products: %{http_code}\n" "${API_BASE}/api/v1/products?limit=1"
+curl -s -o /dev/null -w "categories: %{http_code}\n" "${API_BASE}/api/v1/categories"
 
 echo "--- error scan (last 5 min) ---"
 ${COMPOSE} logs --since 5m api worker 2>&1 | grep -iE "error|exception|fatal" | grep -v "401\|ACCOUNT_BLOCKED\|VALIDATION_ERROR" || echo "(none found)"
 
 echo "=== Done: ${CURRENT_SHA} -> ${TARGET_SHA} ==="
-echo "Rollback if needed: sudo -u bakalooops git checkout -f -B main ${CURRENT_SHA} && rebuild, or use images tagged rollback-pre-${TARGET_SHA}"
+echo "Rollback if needed: sudo -u ${GIT_USER} git checkout -f -B main ${CURRENT_SHA} && rebuild, or use images tagged rollback-pre-${TARGET_SHA}"
