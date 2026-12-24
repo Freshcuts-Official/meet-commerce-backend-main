@@ -203,7 +203,7 @@ export default async function productRoutes(fastify) {
         await resolveCustomerContext(request),
       );
       const deals = result.data.filter(
-        (p) => p.sale_price && p.sale_price < p.price,
+        (p) => p.sale_price && Number(p.sale_price) < Number(p.price),
       );
       return reply.code(200).send(success(deals, "Deals fetched"));
     },

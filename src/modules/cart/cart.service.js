@@ -1,3 +1,4 @@
+import { resolveShopPrice } from '../../utils/effectivePrice.js'
 import { logger } from '../../config/logger.js'
 import { query } from '../../config/database.js'
 import { AllocationService } from '../allocation/allocation.service.js'
@@ -687,16 +688,14 @@ export class CartService {
         continue
       }
 
-      // A shop is expected to always price its own listing — a null
-      // shop_products.price (the schema allows it) must never silently
-      // fall back to the master catalog price in _effectivePrice() below;
-      // that's exactly the kind of "price shown/charged doesn't match the
-      // shop's real price" bug this treats as unavailable instead.
-      if (sp.sp_price === null || sp.sp_price === undefined) {
+      // A blank shop price inherits the catalogue price (see
+      // utils/effectivePrice.js — the same rule browsing uses). Only a
+      // product with no price anywhere is unsellable.
+      if (this._listPrice(sp) <= 0) {
         failed.push({
           productId: item.productId,
           shopId: item.shopId,
-          reason: 'This shop has not set a price for this product',
+          reason: 'This product does not have a price yet',
           code: 'SHOP_PRICE_NOT_SET',
         })
         continue
@@ -829,9 +828,8 @@ export class CartService {
       if (!sp) continue
       if (sp.shop_active !== true) continue
       if (sp.product_active !== true) continue
-      // See the matching check in validateCart() above — a shop with no
-      // price set for this listing must never display the master price.
-      if (sp.sp_price === null || sp.sp_price === undefined) continue
+      // See the matching check in validateCart() above.
+      if (this._listPrice(sp) <= 0) continue
 
       const effective = this._effectivePrice(sp, priceMode)
       const listPrice = this._listPrice(sp, priceMode)
@@ -896,35 +894,37 @@ export class CartService {
     }
   }
 
+  /**
+   * Resolved prices for one cart line — identical to what browsing shows
+   * (utils/effectivePrice.js + buildShopPriceJoin). Wholesale is one flat
+   * price with no sale, in the same order buildShopPriceJoin uses.
+   */
+  _resolvePrice(sp, priceMode = 'retail') {
+    const retail = resolveShopPrice({
+      shopPrice: sp.sp_price,
+      shopSalePrice: sp.sp_sale_price,
+      catalogPrice: sp.product_price,
+      catalogSalePrice: sp.product_sale_price,
+    })
+    if (priceMode !== 'wholesale') return retail
+    const wholesale =
+      [sp.sp_wholesale_price, sp.product_wholesale_price]
+        .map(Number)
+        .find((n) => Number.isFinite(n) && n > 0) ?? retail.list
+    return { list: wholesale, sale: null, effective: wholesale }
+  }
+
   _effectivePrice(sp, priceMode = 'retail') {
-    if (priceMode === 'wholesale') {
-      const wholesale = Number(sp.sp_wholesale_price)
-      if (Number.isFinite(wholesale) && wholesale > 0) return wholesale
-    }
-    // shop-level override first, falling back to master catalog
-    const sale = sp.sp_sale_price ?? sp.product_sale_price
-    const list = sp.sp_price ?? sp.product_price
-    const price = sale ?? list
-    const num = Number(price)
-    return Number.isFinite(num) ? num : 0
+    return this._resolvePrice(sp, priceMode).effective ?? 0
   }
 
   _listPrice(sp, priceMode = 'retail') {
-    if (priceMode === 'wholesale') {
-      const wholesale = Number(sp.sp_wholesale_price)
-      if (Number.isFinite(wholesale) && wholesale > 0) return wholesale
-    }
-    const list = sp.sp_price ?? sp.product_price
-    const num = Number(list)
-    return Number.isFinite(num) ? num : 0
+    return this._resolvePrice(sp, priceMode).list ?? 0
   }
 
   _formatLine(sp, item, effective, lineTotal, priceMode = 'retail') {
     const listPrice = this._listPrice(sp, priceMode)
-    const sale = priceMode === 'wholesale'
-      ? null
-      : sp.sp_sale_price ?? sp.product_sale_price
-    const salePrice = sale !== null && sale !== undefined ? Number(sale) : null
+    const salePrice = this._resolvePrice(sp, priceMode).sale
     const effectivePrice = Number(effective) || 0
 
     // Phase 3: discount surfaced for the Flutter product card / cart row.

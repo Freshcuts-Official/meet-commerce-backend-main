@@ -1,3 +1,4 @@
+import { clearCatalogListCaches } from '../../utils/catalogCaches.js'
 import { getClient } from '../../config/database.js'
 import { logger } from '../../config/logger.js'
 import { env } from '../../config/env.js'
@@ -272,6 +273,9 @@ export class ManualCreateService {
 
       // ── Post-commit: cache invalidation (R23.13) ────────────
       await cacheDeletePattern(`${CACHE_PREFIX}:${shopId}:*`)
+      await cacheDeletePattern('products:*')
+      await cacheDeletePattern('categories:*')
+      await clearCatalogListCaches()
 
       logger.info(
         {

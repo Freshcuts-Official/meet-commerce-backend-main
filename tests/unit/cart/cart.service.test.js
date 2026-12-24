@@ -1,3 +1,4 @@
+import { PRICE_CASES } from '../utils/effective-price.cases.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 // ─── Mock external collaborators BEFORE importing the SUT ─────────────
@@ -828,31 +829,25 @@ describe('CartService.validateCart', () => {
     expect(flattened).toHaveLength(result.items.length)
   })
 
-  // Regression: a shop with no price set for a listing (shop_products.price
-  // IS NULL — the schema allows it) previously fell through to the master
-  // catalog price in _effectivePrice()/_listPrice() instead of being
-  // treated as unavailable, silently charging a price the shop never set.
-  it('rejects with SHOP_PRICE_NOT_SET when sp_price is null, never falling back to the master price', async () => {
+  // A blank shop price inherits the catalogue price, exactly as browsing
+  // shows it. Runs the shared price table so cart and catalogue cannot drift.
+  it.each(PRICE_CASES)('prices a line by the shared rule: %s', async (_n, sp_price, sp_sale_price, product_price, product_sale_price, list, sale) => {
     const repo = makeRepoMock()
     repo.getCart.mockResolvedValueOnce([
-      { productId: PROD_1, shopId: SHOP_A, quantity: 1 },
+      { productId: PROD_1, shopId: SHOP_A, quantity: 2 },
     ])
     repo.findShopProductsForCart.mockResolvedValueOnce([
-      makeSpRow({ product_id: PROD_1, shop_id: SHOP_A, sp_price: null, product_price: 999 }),
+      makeSpRow({ product_id: PROD_1, shop_id: SHOP_A, sp_price, sp_sale_price, product_price, product_sale_price }),
     ])
-    const svc = new CartService(repo)
+    const result = await new CartService(repo).validateCart(USER_ID)
 
-    const result = await svc.validateCart(USER_ID)
-
-    expect(result.valid).toBe(false)
-    expect(result.items).toEqual([])
-    expect(result.failed).toEqual([
-      expect.objectContaining({
-        productId: PROD_1,
-        shopId: SHOP_A,
-        code: 'SHOP_PRICE_NOT_SET',
-      }),
-    ])
+    if (list === null) {
+      expect(result.valid).toBe(false)
+      expect(result.failed).toEqual([expect.objectContaining({ code: 'SHOP_PRICE_NOT_SET' })])
+      return
+    }
+    expect(result.valid).toBe(true)
+    expect(result.items[0]).toMatchObject({ price: list, salePrice: sale, effectivePrice: sale ?? list, lineTotal: (sale ?? list) * 2 })
   })
 })
 

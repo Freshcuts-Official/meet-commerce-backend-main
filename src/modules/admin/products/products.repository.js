@@ -1,3 +1,4 @@
+import { salePriceProblem } from '../../../utils/effectivePrice.js'
 import { query, getClient } from '../../../config/database.js'
 
 export class AdminProductsRepository {
@@ -95,6 +96,23 @@ export class AdminProductsRepository {
         if (u.category_id !== undefined) { sets.push(`category_id = $${idx++}`); params.push(u.category_id) }
         if (u.is_active !== undefined) { sets.push(`is_active = $${idx++}`); params.push(u.is_active) }
         if (sets.length === 0) continue
+
+        if (u.price !== undefined || u.sale_price !== undefined) {
+          const { rows: [saved] } = await client.query(
+            'SELECT name, price, sale_price FROM products WHERE id = $1 FOR UPDATE',
+            [u.id]
+          )
+          const problem = saved && salePriceProblem(
+            u.price ?? saved.price,
+            u.sale_price !== undefined ? u.sale_price : saved.sale_price
+          )
+          if (problem) {
+            throw Object.assign(new Error(`${saved.name}: ${problem}`), {
+              statusCode: 400,
+              code: 'SALE_PRICE_INVALID',
+            })
+          }
+        }
 
         sets.push(`updated_at = NOW()`)
         params.push(u.id)

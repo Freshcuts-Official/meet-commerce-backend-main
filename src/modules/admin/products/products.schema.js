@@ -53,7 +53,7 @@ export const bulkUpdateSchema = {
             // rejected every real request (Activate/Deactivate/quick-edit
             // all call this endpoint with real product ids).
             id: { type: 'string', format: 'uuid' },
-            price: { type: 'number', minimum: 0 },
+            price: { type: 'number', exclusiveMinimum: 0 },
             sale_price: { type: ['number', 'null'], minimum: 0 },
             stock_quantity: { type: 'integer', minimum: 0 },
             // Same bug as id above — categories.id is also UUID.

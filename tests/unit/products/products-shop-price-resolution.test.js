@@ -37,7 +37,7 @@ describe('ProductsRepository — customer-facing price resolution', () => {
     const [sql, params] = queryMock.mock.calls[0]
     expect(sql).toContain('LEFT JOIN LATERAL')
     expect(sql).toMatch(/COALESCE\(shop_price\.sp_price, p\.price\) AS price/)
-    expect(sql).toMatch(/COALESCE\(shop_price\.sp_sale_price, p\.sale_price\) AS sale_price/)
+    expect(sql).toMatch(/shop_price\.sp_sale_price AS sale_price/)
     // The allocatedShopIds array is bound once for visibility and once
     // for the price join — both must carry the real shop id array.
     expect(params.filter((p) => Array.isArray(p) && p.includes(SHOP_A)).length).toBe(2)

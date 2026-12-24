@@ -157,7 +157,9 @@ export function normalizeCloudinaryDeliveryUrl(source, profile = 'default') {
     return typeof source === 'string' ? source : null
   }
 
-  return buildCloudinaryUrl(asset, profile)
+  // Without a configured cloud name there is nothing to rewrite to: keep the
+  // original address rather than returning a blank photo.
+  return buildCloudinaryUrl(asset, profile) ?? (typeof source === 'string' ? source : null)
 }
 
 if (env.CLOUDINARY_CLOUD_NAME && env.CLOUDINARY_API_KEY && env.CLOUDINARY_API_SECRET) {

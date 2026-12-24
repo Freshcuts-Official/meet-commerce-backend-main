@@ -1,3 +1,4 @@
+import { salePriceProblem } from '../../utils/effectivePrice.js'
 import { randomUUID } from 'node:crypto'
 import { getClient } from '../../config/database.js'
 import { cacheGet, cacheSet, cacheDeletePattern } from '../../utils/cache.js'
@@ -463,6 +464,18 @@ export class ShopProductsService {
   }
 
   /**
+   * A shop's sale price must be below the price it applies to: the shop's own
+   * price, or the catalogue price when the shop's is blank.
+   * @returns {Promise<string|null>} admin-readable message, or null when valid
+   */
+  async _salePriceProblem(productId, { price, sale_price: salePrice }) {
+    if (salePrice === null || salePrice === undefined) return null
+    const listPrice =
+      price ?? (await this.repo.findCatalogPrice(productId))?.price
+    return salePriceProblem(listPrice, salePrice)
+  }
+
+  /**
    * Invalidate all cached listing pages for a shop.
    * Pattern-based SCAN, not KEYS *.
    * @param {string} shopId
@@ -511,14 +524,11 @@ export class ShopProductsService {
 
     // Requirement 3.9 — sale_price < price (also enforced in Zod superRefine,
     // re-checked here so callers using the service directly stay consistent)
-    if (
-      data.price != null &&
-      data.sale_price != null &&
-      data.sale_price >= data.price
-    ) {
+    const priceProblem = await this._salePriceProblem(data.product_id, data)
+    if (priceProblem) {
       return {
         success: false,
-        message: 'sale_price must be less than price',
+        message: priceProblem,
         code: 'SALE_PRICE_INVALID',
       }
     }
@@ -887,14 +897,15 @@ export class ShopProductsService {
       sale_price:
         data.sale_price !== undefined ? data.sale_price : existing.sale_price,
     }
-    if (
-      merged.price != null &&
-      merged.sale_price != null &&
-      Number(merged.sale_price) >= Number(merged.price)
-    ) {
+    const touchesPrice =
+      data.price !== undefined || data.sale_price !== undefined
+    const priceProblem = touchesPrice
+      ? await this._salePriceProblem(existing.product_id, merged)
+      : null
+    if (priceProblem) {
       return {
         success: false,
-        message: 'sale_price must be less than price',
+        message: priceProblem,
         code: 'SALE_PRICE_INVALID',
       }
     }
@@ -1435,23 +1446,16 @@ export class ShopProductsService {
         // item; here we re-check against the merged values so a
         // partial item (only sale_price) cannot become inconsistent
         // with the existing row's price.
-        const mergedPrice =
-          item.price !== undefined ? Number(item.price) : Number(locked.price)
-        const mergedSalePrice =
-          item.sale_price !== undefined
-            ? Number(item.sale_price)
-            : locked.sale_price !== null
-              ? Number(locked.sale_price)
-              : null
-        if (
-          mergedPrice != null &&
-          mergedSalePrice != null &&
-          mergedSalePrice >= mergedPrice
-        ) {
+        const priceProblem = await this._salePriceProblem(item.product_id, {
+          price: item.price !== undefined ? item.price : locked.price,
+          sale_price:
+            item.sale_price !== undefined ? item.sale_price : locked.sale_price,
+        })
+        if (priceProblem) {
           await client.query('ROLLBACK')
           return {
             success: false,
-            message: `sale_price must be less than price for product_id ${item.product_id}`,
+            message: `${priceProblem} for product_id ${item.product_id}`,
             code: ERROR_CODES.VALIDATION_ERROR,
           }
         }

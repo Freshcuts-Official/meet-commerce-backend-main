@@ -1,3 +1,4 @@
+import { clearCatalogListCaches } from '../../../utils/catalogCaches.js'
 import { AdminProductsRepository } from './products.repository.js'
 import { logAdminActivity } from '../../../utils/activityLogger.js'
 import { cacheDeletePattern } from '../../../utils/cache.js'
@@ -56,12 +57,7 @@ export class AdminProductsService {
     const { results, shopProductsUpdated } = await repo.bulkUpdate(updates, propagateToShops)
     await cacheDeletePattern('products:*')
     await cacheDeletePattern('categories:*')
-    if (shopProductsUpdated > 0) {
-      // Broad invalidation (not per-shop) since a propagated price change
-      // can touch many shops in one batch — matches the simplicity of the
-      // products:* clear above.
-      await cacheDeletePattern('bakaloo:shop-products:v1:*')
-    }
+    await clearCatalogListCaches()
     logAdminActivity(adminId, 'BULK_UPDATE_PRODUCTS', 'product', null, null,
       { count: results.length, propagateToShops, shopProductsUpdated }, ip)
     return { results, shopProductsUpdated }

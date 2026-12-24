@@ -1,3 +1,4 @@
+import { shopPriceSql } from '../../../utils/effectivePrice.js'
 import { query, getClient } from '../../../config/database.js'
 import { OPEN_ASSIGNMENT_STATUSES, sqlInList } from '../../../constants/delivery-statuses.js'
 
@@ -488,13 +489,19 @@ export class AdminOrdersRepository {
       const orderItems = []
       for (const item of items) {
         const { rows: [product] } = await client.query(
-          'SELECT id, name, price, sale_price, stock_quantity, unit FROM products WHERE id = $1 AND is_active = true',
-          [item.productId]
+          `SELECT p.id, p.name, ${shopPriceSql('sp', 'p').effective} AS effective_price,
+                  p.stock_quantity, p.unit
+             FROM products p
+             LEFT JOIN shop_products sp
+               ON sp.product_id = p.id AND sp.shop_id = $2 AND sp.deleted_at IS NULL
+            WHERE p.id = $1 AND p.is_active = true`,
+          [item.productId, shopId ?? null]
         )
         if (!product) throw { statusCode: 400, message: `Product ${item.productId} not found` }
         if (product.stock_quantity < item.quantity) throw { statusCode: 400, message: `${product.name} out of stock` }
 
-        const price = product.sale_price || product.price
+        if (product.effective_price === null) throw { statusCode: 400, message: `${product.name} does not have a price yet` }
+        const price = Number(product.effective_price)
         const total = price * item.quantity
         subtotal += total
         orderItems.push({

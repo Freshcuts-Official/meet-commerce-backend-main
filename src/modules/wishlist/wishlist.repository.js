@@ -1,3 +1,4 @@
+import { shopPriceSql } from '../../utils/effectivePrice.js'
 import { query, getClient } from '../../config/database.js'
 import { CartService } from '../cart/cart.service.js'
 import { CartRepository } from '../cart/cart.repository.js'
@@ -7,10 +8,13 @@ import { CartRepository } from '../cart/cart.repository.js'
  */
 export class WishlistRepository {
   async getWishlist(userId) {
+    // Same price the customer's shop shows everywhere else.
+    const shopSql = shopPriceSql('sp', 'p')
     const { rows } = await query(
       `SELECT w.id, w.product_id, w.created_at,
-              p.name, p.slug, p.description, p.price, p.sale_price,
-              p.category_id, p.stock_quantity, p.unit, p.net_quantity,
+              p.name, p.slug, p.description,
+              ${shopSql.list} AS price, ${shopSql.sale} AS sale_price,
+              p.category_id, COALESCE(sp.stock_quantity, p.stock_quantity) AS stock_quantity, p.unit, p.net_quantity,
               p.option_label, p.thumbnail_url,
               p.images, p.tags, p.is_active, p.is_featured, p.total_sold,
               p.max_order_qty, p.ingredients, p.allergen_info, p.shelf_life,
@@ -20,6 +24,19 @@ export class WishlistRepository {
        FROM wishlist w
        JOIN products p ON w.product_id = p.id
        LEFT JOIN categories c ON c.id = p.category_id
+       LEFT JOIN LATERAL (
+         SELECT a.shop_id
+           FROM user_shop_allocations a
+           JOIN shops s ON s.id = a.shop_id AND s.is_active = true AND s.deleted_at IS NULL
+          WHERE a.user_id = $1
+          ORDER BY a.is_primary DESC, a.distance_km ASC NULLS LAST
+          LIMIT 1
+       ) storefront ON true
+       LEFT JOIN shop_products sp
+         ON sp.shop_id = storefront.shop_id
+        AND sp.product_id = p.id
+        AND sp.is_available = true
+        AND sp.deleted_at IS NULL
        WHERE w.user_id = $1
        ORDER BY w.created_at DESC`,
       [userId]

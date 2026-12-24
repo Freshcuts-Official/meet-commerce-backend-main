@@ -1102,8 +1102,7 @@ async function getDealProducts(limit, allocatedShopIds = null, priceMode = 'reta
      ${shopPrice.joinSql}
      WHERE p.is_active = true
        ${legacyStockCheck}
-       AND p.sale_price IS NOT NULL
-       AND p.sale_price < p.price
+       AND ${shopPrice.onSaleExpr}
        ${visibility.sql}
      ORDER BY p.total_sold DESC, p.created_at DESC
      LIMIT $${limitIdx}`,
@@ -1179,6 +1178,11 @@ async function getTrendingProducts(limit, allocatedShopIds = null, priceMode = '
 }
 
 async function getDefaultCategorySections(limitSections, itemsPerSection, allocatedShopIds = null, priceMode = 'retail') {
+  // A shop-scoped customer sees a category when their shop carries it; the
+  // master catalogue's own stock number says nothing about that shop.
+  const params = [limitSections ?? HOME_CAPS.defaultRailCount]
+  const visibility = buildCustomerVisibilitySnippet(allocatedShopIds, params, params.length + 1)
+  const stockCheck = allocatedShopIds === null ? 'AND p.stock_quantity > 0' : ''
   const { rows: categories } = await query(
     `SELECT
        c.id,
@@ -1191,11 +1195,12 @@ async function getDefaultCategorySections(limitSections, itemsPerSection, alloca
          FROM products p
          WHERE p.category_id = c.id
            AND p.is_active = true
-           AND p.stock_quantity > 0
+           ${stockCheck}
+           ${visibility.sql}
        )
      ORDER BY c.sort_order ASC, c.name ASC
      LIMIT $1`,
-    [limitSections ?? HOME_CAPS.defaultRailCount]
+    params
   )
 
   const perRail = itemsPerSection ?? HOME_CAPS.defaultRailItems

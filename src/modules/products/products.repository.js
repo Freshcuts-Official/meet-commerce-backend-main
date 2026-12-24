@@ -1,4 +1,5 @@
 import { query } from '../../config/database.js'
+import { shopPriceSql } from '../../utils/effectivePrice.js'
 
 function emptyPagination(page, limit) {
   return {
@@ -98,10 +99,11 @@ export function buildCustomerVisibilitySnippet(allocatedShopIds, params, startId
  * @param {string[]|null} allocatedShopIds
  * @param {any[]} params - Mutated; the array of $-placeholder values.
  * @param {number} startIdx - Next available $-placeholder index.
- * @returns {{ joinSql: string, priceExpr: string, salePriceExpr: string, stockExpr: string, nextIdx: number }}
+ * @returns {{ joinSql: string, priceExpr: string, salePriceExpr: string, onSaleExpr: string, stockExpr: string, nextIdx: number }}
  */
 export function buildShopPriceJoin(allocatedShopIds, params, startIdx, priceMode = 'retail') {
   const isWholesale = priceMode === 'wholesale'
+  const masterOnSale = '(p.sale_price IS NOT NULL AND p.sale_price < p.price)'
   if (!Array.isArray(allocatedShopIds) || allocatedShopIds.length === 0) {
     return {
       joinSql: '',
@@ -109,31 +111,33 @@ export function buildShopPriceJoin(allocatedShopIds, params, startIdx, priceMode
       // A "sale" discount is a retail concept — wholesale shows one flat
       // admin-set price with no separate strike-through MRP.
       salePriceExpr: isWholesale ? 'NULL' : 'p.sale_price',
+      onSaleExpr: masterOnSale,
       stockExpr: 'p.stock_quantity',
       nextIdx: startIdx,
     }
   }
   params.push(allocatedShopIds)
   const idx = startIdx
+  const shopSql = shopPriceSql('sp', 'p')
   return {
     joinSql: `LEFT JOIN LATERAL (
-      SELECT sp.price AS sp_price, sp.sale_price AS sp_sale_price,
+      SELECT ${shopSql.list} AS sp_price, ${shopSql.sale} AS sp_sale_price,
              sp.wholesale_price AS sp_wholesale_price,
              sp.stock_quantity AS sp_stock_quantity
         FROM shop_products sp
        WHERE sp.product_id = p.id
          AND sp.shop_id = ANY($${idx}::uuid[])
          AND sp.is_available = true AND sp.deleted_at IS NULL
-       ORDER BY COALESCE(sp.sale_price, sp.price) ASC
+       ORDER BY ${shopSql.effective} ASC
        LIMIT 1
     ) shop_price ON true`,
     priceExpr: isWholesale
       ? 'COALESCE(shop_price.sp_wholesale_price, p.wholesale_price, shop_price.sp_price, p.price)'
       : 'COALESCE(shop_price.sp_price, p.price)',
-    // A scoped store listing owns its retail promotion. Falling back to the
-    // master sale price makes a store price of ₹100 display as a master
-    // catalogue ₹95 sale even when that store has no sale configured.
+    // Already resolved by the shared rule in utils/effectivePrice.js: the
+    // catalogue sale is inherited only together with the catalogue price.
     salePriceExpr: isWholesale ? 'NULL' : 'shop_price.sp_sale_price',
+    onSaleExpr: isWholesale ? masterOnSale : 'shop_price.sp_sale_price IS NOT NULL',
     stockExpr: 'COALESCE(shop_price.sp_stock_quantity, p.stock_quantity)',
     nextIdx: startIdx + 1,
   }
@@ -1168,13 +1172,15 @@ export class ProductsRepository {
    */
   async _fetchShopDataForProducts(productIds, shopIds) {
     if (!productIds.length || !shopIds.length) return {}
+    const shopSql = shopPriceSql('sp', 'p')
 
     const { rows } = await query(
       `SELECT DISTINCT ON (sp.product_id)
         sp.product_id, sp.id AS shop_product_id, sp.shop_id,
-        sp.price AS sp_price, sp.sale_price AS sp_sale_price,
+        ${shopSql.list} AS sp_price, ${shopSql.sale} AS sp_sale_price,
         sp.stock_quantity, sp.max_order_qty, sp.is_available
       FROM shop_products sp
+      JOIN products p ON p.id = sp.product_id
       JOIN shops s ON s.id = sp.shop_id
       WHERE sp.product_id = ANY($1::uuid[])
         AND sp.shop_id = ANY($2::uuid[])
@@ -1363,6 +1369,15 @@ export class ProductsRepository {
     return rows[0]
   }
 
+  /** A family has one default option: unset it on every sibling. */
+  async clearOtherDefaultOptions(familyId, productId) {
+    await query(
+      `UPDATE products SET is_default_option = false, updated_at = NOW()
+        WHERE product_family_id = $1 AND id <> $2 AND is_default_option = true`,
+      [familyId, productId]
+    )
+  }
+
   /**
    * Helper to save variants (deletes existing and inserts new)
    */
@@ -1431,11 +1446,8 @@ export class ProductsRepository {
       params,
       params.length + 1
     )
-    // Which PRODUCTS qualify as "on sale" stays a master-catalog/admin
-    // curation signal (p.sale_price < p.price below, unchanged) — but the
-    // price actually DISPLAYED for a qualifying product must still be the
-    // shop's own listing, same as everywhere else, so the discount shown
-    // here always matches what checkout will charge.
+    // A product qualifies when it is on sale at the price this customer
+    // actually sees (the shop's), not merely in the master catalogue.
     const shopPrice = buildShopPriceJoin(allocatedShopIds, params, visibility.nextIdx, priceMode)
     params.push(limit)
     const limitIdx = shopPrice.nextIdx
@@ -1447,10 +1459,9 @@ export class ProductsRepository {
        FROM products p
        ${shopPrice.joinSql}
        WHERE p.is_active = true
-         AND p.sale_price IS NOT NULL
-         AND p.sale_price < p.price
+         AND ${shopPrice.onSaleExpr}
          ${visibility.sql}
-       ORDER BY discount DESC
+       ORDER BY discount DESC NULLS LAST
        LIMIT $${limitIdx}`,
       params
     )

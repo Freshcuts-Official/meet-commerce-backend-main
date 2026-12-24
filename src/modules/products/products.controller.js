@@ -191,6 +191,9 @@ export class ProductsController {
       request.user.id,
       request.ip,
     );
+    if (!result.success) {
+      return reply.code(400).send(error(result.message, result.code));
+    }
     return reply.code(201).send(success(result.product, "Product created"));
   }
 
@@ -203,7 +206,9 @@ export class ProductsController {
       request.ip,
     );
     if (!result.success) {
-      return reply.code(404).send(error(result.message, "NOT_FOUND"));
+      return reply
+        .code(result.code ? 400 : 404)
+        .send(error(result.message, result.code || "NOT_FOUND"));
     }
     return reply.code(200).send(success(result.product, "Product updated"));
   }

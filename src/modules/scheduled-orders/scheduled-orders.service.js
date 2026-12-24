@@ -1,3 +1,4 @@
+import { resolveShopPrice } from '../../utils/effectivePrice.js'
 import { logger } from '../../config/logger.js'
 import { scheduledOrdersQueue } from '../../config/bullmq.js'
 import { getClient } from '../../config/database.js'
@@ -476,12 +477,27 @@ export class ScheduledOrdersService {
         })
         continue
       }
-      const price = Number(sp.price ?? 0)
-      const salePrice =
-        sp.sale_price !== null && sp.sale_price !== undefined
-          ? Number(sp.sale_price)
+      // A blank shop price inherits the catalogue price; it must never
+      // become a ₹0 order line.
+      const catalog =
+        sp.price === null || sp.price === undefined
+          ? await this.shopProductsRepo.findCatalogPrice(productId)
           : null
-      const effective = salePrice !== null ? salePrice : price
+      const resolved = resolveShopPrice({
+        shopPrice: sp.price,
+        shopSalePrice: sp.sale_price,
+        catalogPrice: catalog?.price,
+        catalogSalePrice: catalog?.sale_price,
+      })
+      if (resolved.list === null) {
+        failures.push({
+          productId,
+          reason: 'This product does not have a price yet',
+          code: 'SHOP_PRICE_NOT_SET',
+        })
+        continue
+      }
+      const { list: price, sale: salePrice, effective } = resolved
       built.push({
         productId,
         shopId,

@@ -150,9 +150,10 @@ export const createProductSchema = {
     properties: {
       name: { type: 'string', minLength: 2, maxLength: 200 },
       description: { type: 'string', maxLength: 10000 },
-      price: { type: 'number', minimum: 0 },
-      salePrice: { type: 'number', minimum: 0 },
-      costPrice: { type: 'number', minimum: 0 },
+      price: { type: 'number', exclusiveMinimum: 0 },
+      // nullable matters: without it AJV coerces null to 0, i.e. a ₹0 sale.
+      salePrice: { type: 'number', minimum: 0, nullable: true },
+      costPrice: { type: 'number', minimum: 0, nullable: true },
       wholesalePrice: { type: 'number', minimum: 0, nullable: true },
       categoryId: { type: 'string', format: 'uuid' },
       stock: { type: 'integer', minimum: 0, default: 0 },
@@ -165,7 +166,7 @@ export const createProductSchema = {
       isFeatured: { type: 'boolean', default: false },
       isActive: { type: 'boolean', default: true },
       lowStockThreshold: { type: 'integer', minimum: 0 },
-      maxOrderQty: { type: 'integer', minimum: 1 },
+      maxOrderQty: { type: 'integer', minimum: 1, nullable: true },
       ingredients: { type: 'string', maxLength: 5000 },
       allergenInfo: { type: 'string', maxLength: 1000 },
       shelfLife: { type: 'string', maxLength: 200 },
@@ -228,7 +229,7 @@ export const createProductSchema = {
       // same-SKU, purely descriptive (see migration 148). Not a rigid enum.
       cutOptions: { type: 'array', items: { type: 'string', maxLength: 50 }, default: [] },
       pieceOptions: { type: 'array', items: { type: 'string', maxLength: 50 }, default: [] },
-      displayDeliveryMinutes: { type: 'integer', minimum: 1, maximum: 180 },
+      displayDeliveryMinutes: { type: 'integer', minimum: 1, maximum: 180, nullable: true },
       // Meat-specific — not part of Bakaloo's own schema (see migration 114).
       cutType: { type: 'string', maxLength: 50 },
       pieceCount: { type: 'string', maxLength: 30 },
@@ -262,27 +263,31 @@ export const updateProductSchema = {
       id: { type: 'string', format: 'uuid' },
     },
   },
+  // Never put a `default` in this body: AJV runs with useDefaults, so a
+  // default here silently overwrites the saved value whenever a caller sends
+  // only some of the fields. `null` clears an optional value.
   body: {
     type: 'object',
     properties: {
       name: { type: 'string', minLength: 2, maxLength: 200 },
       description: { type: 'string', maxLength: 10000 },
-      price: { type: 'number', minimum: 0 },
-      salePrice: { type: 'number', minimum: 0 },
-      costPrice: { type: 'number', minimum: 0 },
+      price: { type: 'number', exclusiveMinimum: 0 },
+      // nullable matters: without it AJV coerces null to 0, i.e. a ₹0 sale.
+      salePrice: { type: 'number', minimum: 0, nullable: true },
+      costPrice: { type: 'number', minimum: 0, nullable: true },
       wholesalePrice: { type: 'number', minimum: 0, nullable: true },
       categoryId: { type: 'string', format: 'uuid' },
       stock: { type: 'integer', minimum: 0 },
       unit: { type: 'string', enum: ['kg', 'g', 'l', 'ml', 'piece', 'pack', 'dozen', 'box'] },
       sku: { type: 'string', maxLength: 100 },
       barcode: { type: 'string', maxLength: 100 },
-      thumbnailUrl: { type: ['string', 'null'] },
+      thumbnailUrl: { type: 'string', nullable: true },
       images: { type: 'array', items: { type: 'string' }, maxItems: 8 },
       tags: { type: 'array', items: { type: 'string' } },
       isFeatured: { type: 'boolean' },
       isActive: { type: 'boolean' },
       lowStockThreshold: { type: 'integer', minimum: 0 },
-      maxOrderQty: { type: 'integer', minimum: 1 },
+      maxOrderQty: { type: 'integer', minimum: 1, nullable: true },
       ingredients: { type: 'string', maxLength: 5000 },
       allergenInfo: { type: 'string', maxLength: 1000 },
       shelfLife: { type: 'string', maxLength: 200 },
@@ -312,7 +317,6 @@ export const updateProductSchema = {
           '.*': { type: 'string' }
         },
         additionalProperties: false,
-        default: {}
       },
       attributes: {
         type: 'array',
@@ -324,31 +328,30 @@ export const updateProductSchema = {
           },
           required: ['label', 'value']
         },
-        default: []
       },
       vendorName: { type: 'string', maxLength: 200 },
       vendorAddress: { type: 'string' },
       vendorFssai: { type: 'string', maxLength: 50 },
-      returnPolicy: { type: 'string', enum: ['no_return', '7_day', 'instant'], default: 'no_return' },
+      returnPolicy: { type: 'string', enum: ['no_return', '7_day', 'instant'] },
       avgRating: { type: 'number', minimum: 0, maximum: 5 },
       ratingCount: { type: 'integer', minimum: 0 },
-      isAuthentic: { type: 'boolean', default: true },
+      isAuthentic: { type: 'boolean' },
       productFamilyId: { type: ['string', 'null'], format: 'uuid' },
       optionLabel: { type: 'string', maxLength: 100 },
-      optionSortOrder: { type: 'integer', minimum: 0, default: 0 },
-      isDefaultOption: { type: 'boolean', default: false },
-      foodType: { type: 'string', enum: ['VEG', 'NON_VEG', 'EGG', 'NONE'], default: 'NONE' },
-      originTag: { type: 'string', enum: ['IMPORTED', 'LOCAL', 'NONE'], default: 'NONE' },
-      customBadges: { type: 'array', items: { type: 'string', maxLength: 50 }, default: [] },
+      optionSortOrder: { type: 'integer', minimum: 0 },
+      isDefaultOption: { type: 'boolean' },
+      foodType: { type: 'string', enum: ['VEG', 'NON_VEG', 'EGG', 'NONE'] },
+      originTag: { type: 'string', enum: ['IMPORTED', 'LOCAL', 'NONE'] },
+      customBadges: { type: 'array', items: { type: 'string', maxLength: 50 } },
       // "Choose Your Cut" / "Available Pieces" — admin-typed option lists,
       // same-SKU, purely descriptive (see migration 148). Not a rigid enum.
-      cutOptions: { type: 'array', items: { type: 'string', maxLength: 50 }, default: [] },
-      pieceOptions: { type: 'array', items: { type: 'string', maxLength: 50 }, default: [] },
-      displayDeliveryMinutes: { type: 'integer', minimum: 1, maximum: 180 },
+      cutOptions: { type: 'array', items: { type: 'string', maxLength: 50 } },
+      pieceOptions: { type: 'array', items: { type: 'string', maxLength: 50 } },
+      displayDeliveryMinutes: { type: 'integer', minimum: 1, maximum: 180, nullable: true },
       // Meat-specific — not part of Bakaloo's own schema (see migration 114).
       cutType: { type: 'string', maxLength: 50 },
       pieceCount: { type: 'string', maxLength: 30 },
-      skinType: { type: 'string', enum: ['SKIN_ON', 'SKINLESS', 'NONE'], default: 'NONE' },
+      skinType: { type: 'string', enum: ['SKIN_ON', 'SKINLESS', 'NONE'] },
       variants: {
         type: 'array',
         items: {

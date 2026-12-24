@@ -1,3 +1,5 @@
+import { clearCatalogListCaches } from "../../utils/catalogCaches.js";
+import { salePriceProblem } from "../../utils/effectivePrice.js";
 import crypto from "node:crypto";
 import { cacheGet, cacheSet, cacheDeletePattern } from "../../utils/cache.js";
 import { generateSlug } from "../../utils/slugify.js";
@@ -7,7 +9,7 @@ import {
   extractCloudinaryAssetInfo,
   normalizeCloudinaryDeliveryUrl,
 } from "../../config/cloudinary.js";
-import { deleteLocalAsset } from "../../utils/local-storage.js";
+import { deleteLocalAsset, localImageVariantUrl } from "../../utils/local-storage.js";
 import { AllocationService } from "../allocation/allocation.service.js";
 import { AllocationRepository } from "../allocation/allocation.repository.js";
 import { logAdminActivity } from "../../utils/activityLogger.js";
@@ -69,6 +71,13 @@ function emptyList(filters) {
  * Admin reads pass `null` and continue to use unscoped queries. Public reads
  * always arrive with a customer allocation or signed guest store scope.
  */
+/** Same key for every size/format address of one stored photo. */
+function imageFileKey(url) {
+  return (
+    localImageVariantUrl(url) || extractCloudinaryAssetInfo(url)?.publicId || url
+  );
+}
+
 export class ProductsService {
   /**
    * @param {import('./products.repository.js').ProductsRepository} repository
@@ -692,12 +701,24 @@ export class ProductsService {
    * Create product [ADMIN]
    */
   async create(data, adminId = null, ip = null) {
+    const priceProblem = salePriceProblem(data.price, data.salePrice);
+    if (priceProblem) {
+      return {
+        success: false,
+        message: priceProblem,
+        code: "SALE_PRICE_INVALID",
+      };
+    }
+
     const productData = {
       ...data,
       slug: generateSlug(data.name),
     };
 
     const product = await this.repo.create(productData);
+    if (data.productFamilyId && data.isDefaultOption) {
+      await this.repo.clearOtherDefaultOptions(data.productFamilyId, product.id);
+    }
 
     // Invalidate list/featured caches
     await cacheDeletePattern("products:list:*");
@@ -706,6 +727,8 @@ export class ProductsService {
     // goes stale the moment a product is added to a category.
     await cacheDeletePattern("categories:*");
     if (data.productFamilyId) {
+      // Siblings' cached detail holds the family's option count and default.
+      await cacheDeletePattern("products:detail:*");
       await cacheDeletePattern("bakaloo:product-families:v1:*");
     }
     logger.info(
@@ -737,6 +760,24 @@ export class ProductsService {
     if (!existing) return { success: false, message: "Product not found" };
 
     const updateData = { ...data };
+    // 0 is not a sale price — it means "no sale".
+    if (updateData.salePrice === 0) updateData.salePrice = null;
+
+    if (updateData.price !== undefined || updateData.salePrice !== undefined) {
+      const priceProblem = salePriceProblem(
+        updateData.price ?? existing.price,
+        updateData.salePrice !== undefined
+          ? updateData.salePrice
+          : existing.sale_price,
+      );
+      if (priceProblem) {
+        return {
+          success: false,
+          message: priceProblem,
+          code: "SALE_PRICE_INVALID",
+        };
+      }
+    }
 
     // Re-generate slug if name changed
     if (updateData.name && updateData.name !== existing.name) {
@@ -744,6 +785,13 @@ export class ProductsService {
     }
 
     const product = await this.repo.update(id, updateData);
+    const familyId =
+      updateData.productFamilyId !== undefined
+        ? updateData.productFamilyId
+        : existing.product_family_id;
+    if (updateData.isDefaultOption && familyId) {
+      await this.repo.clearOtherDefaultOptions(familyId, id);
+    }
 
     // Best-effort Cloudinary cleanup — only after the DB swap above has
     // already succeeded (mirrors theme-tabs.service.js#updateIcon), so a
@@ -757,6 +805,7 @@ export class ProductsService {
     }
 
     await cacheDeletePattern("products:*");
+    await clearCatalogListCaches();
     // category_id or is_active may have changed — the categories
     // list's cached product_count needs to reflect that.
     await cacheDeletePattern("categories:*");
@@ -820,6 +869,7 @@ export class ProductsService {
     await this.repo.delete(id);
 
     await cacheDeletePattern("products:*");
+    await clearCatalogListCaches();
     await cacheDeletePattern("categories:*");
     if (existing.product_family_id) {
       await cacheDeletePattern("bakaloo:product-families:v1:*");
@@ -869,7 +919,10 @@ export class ProductsService {
       ].filter(Boolean),
     );
 
-    const orphaned = oldUrls.filter((url) => !stillInUse.has(url));
+    // Compare files, not addresses: reads return a rewritten delivery URL, so
+    // the photo an admin kept can come back under a different address.
+    const keptFiles = new Set([...stillInUse].map(imageFileKey));
+    const orphaned = oldUrls.filter((url) => !keptFiles.has(imageFileKey(url)));
     if (orphaned.length === 0) return;
 
     for (const url of orphaned) {

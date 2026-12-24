@@ -1,3 +1,4 @@
+import { resolveShopPrice } from '../../utils/effectivePrice.js'
 import { query } from '../../config/database.js'
 import { ERROR_CODES, httpStatusFor } from '../../constants/errors.js'
 import { logger } from '../../config/logger.js'
@@ -227,6 +228,19 @@ export class ShopProductsRepository {
   }
 
   /**
+   * Catalogue price/sale a listing inherits when its own price is blank.
+   * @param {string} productId
+   * @returns {Promise<{price: string, sale_price: string|null}|null>}
+   */
+  async findCatalogPrice(productId) {
+    const { rows } = await query(
+      'SELECT price, sale_price FROM products WHERE id = $1',
+      [productId]
+    )
+    return rows[0] || null
+  }
+
+  /**
    * List shop_products for a shop with filters and pagination.
    * Joins products (name, sku, thumbnail_url, category) and shops (name) so
    * the dashboard can display product identity and store context without
@@ -307,6 +321,9 @@ export class ShopProductsRepository {
           sp.created_at,
           sp.updated_at,
           p.name          AS product_name,
+          p.price         AS product_price,
+          p.sale_price    AS product_sale_price,
+          p.unit          AS product_unit,
           p.sku           AS product_sku,
           COALESCE(p.thumbnail_url, p.images->>0)
                           AS product_image_url,
@@ -333,38 +350,52 @@ export class ShopProductsRepository {
 
     // Reshape flat SQL rows into the nested structure the dashboard expects:
     //   { ...shopProductFields, product: { id, name, sku, image_url, category_id, category_name }, shop_name }
-    const items = dataResult.rows.map((row) => ({
-      id: row.id,
-      shop_id: row.shop_id,
-      product_id: row.product_id,
-      price: row.price,
-      sale_price: row.sale_price,
-      cost_price: row.cost_price,
-      wholesale_price: row.wholesale_price,
-      stock_quantity: row.stock_quantity,
-      low_stock_threshold: row.low_stock_threshold,
-      max_order_qty: row.max_order_qty,
-      is_available: row.is_available,
-      is_featured: row.is_featured ?? false,
-      sold_out_at: row.sold_out_at,
-      approval_status: row.approval_status,
-      approved_at: row.approved_at,
-      approved_by: row.approved_by,
-      rejection_reason: row.rejection_reason,
-      deleted_at: row.deleted_at,
-      created_at: row.created_at,
-      updated_at: row.updated_at,
-      // Nested product object — matches ShopProductCatalogRef on the dashboard
-      product: {
-        id: row.product_id,
-        name: row.product_name ?? null,
-        sku: row.product_sku ?? null,
-        image_url: row.product_image_url ?? null,
-        category_id: row.product_category_id ?? null,
-        category_name: row.product_category_name ?? null,
-      },
-      shop_name: row.shop_name ?? null,
-    }))
+    const items = dataResult.rows.map((row) => {
+      const resolved = resolveShopPrice({
+        shopPrice: row.price,
+        shopSalePrice: row.sale_price,
+        catalogPrice: row.product_price,
+        catalogSalePrice: row.product_sale_price,
+      })
+      return {
+        id: row.id,
+        shop_id: row.shop_id,
+        product_id: row.product_id,
+        price: row.price,
+        sale_price: row.sale_price,
+        cost_price: row.cost_price,
+        wholesale_price: row.wholesale_price,
+        // What the customer sees and pays (utils/effectivePrice.js).
+        resolved_price: resolved.list,
+        resolved_sale_price: resolved.sale,
+        stock_quantity: row.stock_quantity,
+        low_stock_threshold: row.low_stock_threshold,
+        max_order_qty: row.max_order_qty,
+        is_available: row.is_available,
+        is_featured: row.is_featured ?? false,
+        sold_out_at: row.sold_out_at,
+        approval_status: row.approval_status,
+        approved_at: row.approved_at,
+        approved_by: row.approved_by,
+        rejection_reason: row.rejection_reason,
+        deleted_at: row.deleted_at,
+        created_at: row.created_at,
+        updated_at: row.updated_at,
+        // Nested product object — matches ShopProductCatalogRef on the dashboard
+        product: {
+          id: row.product_id,
+          name: row.product_name ?? null,
+          sku: row.product_sku ?? null,
+          price: row.product_price ?? null,
+          sale_price: row.product_sale_price ?? null,
+          unit: row.product_unit ?? null,
+          image_url: row.product_image_url ?? null,
+          category_id: row.product_category_id ?? null,
+          category_name: row.product_category_name ?? null,
+        },
+        shop_name: row.shop_name ?? null,
+      }
+    })
 
     return {
       items,
