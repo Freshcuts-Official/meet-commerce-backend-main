@@ -216,7 +216,8 @@ export const createProductSchema = {
       avgRating: { type: 'number', minimum: 0, maximum: 5 },
       ratingCount: { type: 'integer', minimum: 0 },
       isAuthentic: { type: 'boolean', default: true },
-      productFamilyId: { type: 'string', format: 'uuid' },
+      // null = not in a family; the dashboard always sends the key.
+      productFamilyId: { type: ['string', 'null'], format: 'uuid' },
       optionLabel: { type: 'string', maxLength: 100 },
       optionSortOrder: { type: 'integer', minimum: 0, default: 0 },
       isDefaultOption: { type: 'boolean', default: false },
