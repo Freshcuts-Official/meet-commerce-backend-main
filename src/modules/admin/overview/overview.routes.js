@@ -25,7 +25,7 @@ export default async function overviewRoutes(fastify) {
 
   fastify.addHook('preHandler', async (request, reply) => {
     await fastify.authenticate(request, reply)
-    await fastify.requireAdmin(request, reply)
+    await fastify.requireAdminOrStore(request, reply)
     if (reply.sent) return
     // Shop staff are pinned to their own shop: every query below is filtered
     // by request.shopId, so profit/margin of other branches is never exposed.

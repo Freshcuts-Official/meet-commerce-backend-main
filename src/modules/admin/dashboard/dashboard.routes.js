@@ -26,7 +26,7 @@ export default async function dashboardRoutes(fastify) {
   // filtered by shop_id. requireShopScope() resolves request.shopId from
   // that JWT so every query below can filter to it — true HQ users (no
   // shopId claim) keep seeing everything.
-  const adminAuth = [fastify.authenticate, fastify.requireAdmin, shopScope]
+  const adminAuth = [fastify.authenticate, fastify.requireAdminOrStore, shopScope]
 
   fastify.get('/stats', { schema: getStatsSchema, preHandler: adminAuth }, ctrl.getStats.bind(ctrl))
   fastify.get('/kpis', { schema: getKpisSchema, preHandler: adminAuth }, ctrl.getKpis.bind(ctrl))

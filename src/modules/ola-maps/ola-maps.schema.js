@@ -50,6 +50,21 @@ export const geocodeSchema = {
   },
 }
 
+export const autocompleteSchema = {
+  tags: ['Maps'],
+  summary: 'Address suggestions while typing, via Ola Maps',
+  security: [{ bearerAuth: [] }],
+  querystring: {
+    type: 'object',
+    required: ['input'],
+    properties: {
+      input: { type: 'string', minLength: 2, maxLength: 200 },
+      lat: { type: 'number', minimum: -90, maximum: 90 },
+      lng: { type: 'number', minimum: -180, maximum: 180 },
+    },
+  },
+}
+
 export const reverseGeocodeSchema = {
   tags: ['Maps'],
   summary: 'Reverse geocode via Ola Maps (Beta/test module)',

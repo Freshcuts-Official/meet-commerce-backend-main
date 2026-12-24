@@ -20,11 +20,20 @@ export class OrdersRepository {
       // "FC-<prefix>-YYYYMMDD-NNNN" at or under the 20-char column limit;
       // 'SHOP' itself silently overflowed it (caught by this fix's own
       // regression test).
-      `SELECT COALESCE(NULLIF(order_prefix, ''), 'STR') AS order_prefix
+      `SELECT COALESCE(NULLIF(order_prefix, ''), 'STR') AS order_prefix,
+              (is_active AND deleted_at IS NULL) AS live
          FROM shops WHERE id = $1 FOR SHARE`,
       [shopId]
     )
     if (!shops[0]) throw new Error('Store not found for order')
+    // Checked under the row lock, so a store cannot be paused or deleted
+    // between the cart check and this order being written.
+    if (shops[0].live === false) {
+      const err = new Error('This store is not taking orders right now')
+      err.statusCode = 409
+      err.code = 'STORE_UNAVAILABLE'
+      throw err
+    }
 
     const { rows } = await client.query(
       // `order_date::text` forces Postgres itself to format the DATE as

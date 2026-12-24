@@ -4,6 +4,7 @@ import {
   styleUrlSchema,
   styleJsonSchema,
   staticMapUrlSchema,
+  autocompleteSchema,
   geocodeSchema,
   reverseGeocodeSchema,
   directionsSchema,
@@ -46,6 +47,12 @@ export default async function olaMapsRoutes(fastify) {
     schema: geocodeSchema,
     preHandler: [fastify.authenticate],
   }, controller.geocode.bind(controller))
+
+  // GET /autocomplete — address suggestions while typing [AUTH]
+  fastify.get('/autocomplete', {
+    schema: autocompleteSchema,
+    preHandler: [fastify.authenticate],
+  }, controller.autocomplete.bind(controller))
 
   // GET /reverse-geocode — reverse geocode (coordinates -> address) [AUTH]
   fastify.get('/reverse-geocode', {

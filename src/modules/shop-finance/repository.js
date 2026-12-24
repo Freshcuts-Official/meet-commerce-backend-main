@@ -1,4 +1,5 @@
 import { query } from '../../config/database.js'
+import { directionSql } from '../shop-transactions/ledger-direction.js'
 
 /**
  * Shop Finance repository — read-only SQL for store-scoped finance views.
@@ -13,8 +14,12 @@ export class ShopFinanceRepository {
   static TX_COLUMNS = `
     id, shop_id, type, amount, balance_after,
     reference_type, reference_id, description,
-    direction, status, metadata, rider_id, order_id,
-    created_by, created_at
+    ${directionSql('shop_transactions.type')} AS direction, status, metadata, rider_id, order_id,
+    created_by, created_at,
+    (SELECT o.order_number FROM orders o
+      WHERE o.id = COALESCE(shop_transactions.order_id,
+        CASE WHEN shop_transactions.reference_type = 'ORDER' THEN shop_transactions.reference_id END)
+    ) AS order_number
   `
 
   static FIN_COLUMNS = `
@@ -40,7 +45,7 @@ export class ShopFinanceRepository {
       params.push(type)
     }
     if (direction) {
-      conditions.push(`direction = $${idx++}`)
+      conditions.push(`${directionSql()} = $${idx++}`)
       params.push(direction)
     }
     if (from instanceof Date) {
@@ -145,7 +150,7 @@ export class ShopFinanceRepository {
       params.push(type)
     }
     if (direction) {
-      conditions.push(`direction = $${idx++}`)
+      conditions.push(`${directionSql()} = $${idx++}`)
       params.push(direction)
     }
     if (from instanceof Date) {

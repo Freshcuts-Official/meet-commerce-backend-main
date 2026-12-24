@@ -18,7 +18,7 @@ import { query } from '../../../config/database.js'
 const IST = `'Asia/Kolkata'`
 
 /** SQL predicate for "this order counts as a sale". `a` = orders alias. */
-const VALID_ORDER = (a = 'o') => `(${a}.status <> 'CANCELLED'
+export const VALID_ORDER = (a = 'o') => `(${a}.status <> 'CANCELLED'
     AND NOT (${a}.payment_method = 'ONLINE' AND ${a}.payment_status <> 'PAID'))`
 
 /**

@@ -264,7 +264,7 @@ async function socketioPlugin(fastify) {
     socket.on('order:track', async (orderId) => {
       if (!orderId) return
       try {
-        if (platform_role || role === 'ADMIN') {
+        if (platform_role) {
           socket.join(`order:${orderId}`)
           logger.debug({ userId, orderId }, 'HQ/Admin joined order tracking room')
           return
@@ -275,9 +275,10 @@ async function socketioPlugin(fastify) {
           `SELECT o.id
              FROM orders o
              LEFT JOIN delivery_assignments da ON da.order_id = o.id AND da.rider_id = $2
-            WHERE o.id = $1 AND (o.customer_id = $2 OR da.id IS NOT NULL)
+            WHERE o.id = $1
+              AND (o.customer_id = $2 OR da.id IS NOT NULL OR ($3::uuid IS NOT NULL AND o.shop_id = $3))
             LIMIT 1`,
-          [orderId, userId]
+          [orderId, userId, shopId || null]
         )
 
         if (rows.length > 0) {
@@ -299,7 +300,8 @@ async function socketioPlugin(fastify) {
     })
 
     // ─── ADMIN EVENTS ────────────────────────────────
-    if (role === 'ADMIN') {
+    // Store logins carry the legacy role 'ADMIN' too; only HQ has platform_role.
+    if (platform_role) {
       socket.join('admin:dashboard')
     }
 

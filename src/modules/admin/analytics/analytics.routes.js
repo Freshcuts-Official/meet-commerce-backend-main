@@ -11,7 +11,7 @@ const shopScope = requireShopScope()
 export default async function adminAnalyticsRoutes(fastify) {
   fastify.addHook('preHandler', async (request, reply) => {
     await fastify.authenticate(request, reply)
-    await fastify.requireAdmin(request, reply)
+    await fastify.requireAdminOrStore(request, reply)
     if (reply.sent) return
     // requireAdmin only checks the legacy base `role === 'ADMIN'` field,
     // which shop staff share too (there is no separate SHOP_STAFF base

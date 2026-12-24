@@ -1,4 +1,4 @@
-import { cacheGet, cacheSet, cacheDel } from '../utils/cache.js'
+import { cacheGet, cacheSet, cacheDel, cacheDeletePattern } from '../utils/cache.js'
 import { query } from '../config/database.js'
 import { logger } from '../config/logger.js'
 import { ROLES } from '../constants/roles.js'
@@ -90,6 +90,16 @@ export async function invalidateStaffActiveCache(userId, shopId) {
 }
 
 /**
+ * Same, for everyone at a shop. Called when the shop itself is switched off,
+ * back on, or deleted: `isStaffActive` depends on the shop's state too.
+ * @param {string} shopId
+ */
+export async function invalidateShopStaffCache(shopId) {
+  if (!shopId) return
+  await cacheDeletePattern(`${STAFF_ACTIVE_CACHE_PREFIX}*:${shopId}`)
+}
+
+/**
  * Check whether a (user_id, shop_id) staff record is active.
  * Cache-through with TTL 300s; on miss queries the DB.
  * Joined with shops to also reject when the parent shop is deactivated/deleted.
@@ -124,14 +134,14 @@ async function isStaffActive(userId, shopId) {
 }
 
 /**
- * Validate that a shop_id from the X-Shop-Id header refers to an active shop.
+ * Validate that a shop_id from the X-Shop-Id header refers to a real shop.
  * @param {string} shopId
  * @returns {Promise<boolean>}
  */
-async function isShopActive(shopId) {
+async function shopExists(shopId) {
   const { rows } = await query(
     `SELECT id FROM shops
-      WHERE id = $1 AND is_active = true AND deleted_at IS NULL
+      WHERE id = $1 AND deleted_at IS NULL
       LIMIT 1`,
     [shopId]
   )
@@ -252,11 +262,13 @@ export function requireShopScope(options = {}) {
             code: ERROR_CODES.INVALID_SHOP_ID,
           })
         }
-        const exists = await isShopActive(candidate)
+        // HQ can still open a paused store: its history, stock and money remain
+        // theirs to manage. Only a deleted or unknown shop is refused.
+        const exists = await shopExists(candidate)
         if (!exists) {
           return reply.code(400).send({
             success: false,
-            message: 'X-Shop-Id refers to an unknown or inactive shop',
+            message: 'X-Shop-Id refers to an unknown shop',
             code: ERROR_CODES.INVALID_SHOP_ID,
           })
         }

@@ -1,9 +1,10 @@
 import { cacheGet, cacheSet, cacheDel, cacheDeletePattern } from '../../utils/cache.js'
 import { logger } from '../../config/logger.js'
-import { emit as emitAudit } from '../../utils/audit-log.js'
+import { emit as emitAudit, emitInTx as emitAuditInTx } from '../../utils/audit-log.js'
 import { allocationQueue } from '../../config/bullmq.js'
 import { invalidateServiceablePincodeCache } from '../../utils/serviceable-pincode-cache.js'
-import { cleanPincodeList } from '../../utils/pincode.js'
+import { cleanPincode, cleanPincodeList, isValidPincode } from '../../utils/pincode.js'
+import { invalidateShopStaffCache } from '../../middlewares/shop-scope.js'
 
 const CACHE_PREFIX = 'bakaloo:shops:v1'
 const CACHE_TTL = 300 // 300 seconds
@@ -85,8 +86,13 @@ function shopFieldsChanged(before, after) {
  * Handles slug generation, branch code generation, cache invalidation
  */
 export class ShopsService {
-  constructor(repository) {
+  /**
+   * @param {object} repository
+   * @param {object} [stats] - ShopStatsRepository; live counts for list/summary
+   */
+  constructor(repository, stats = null) {
     this.repo = repository
+    this.stats = stats
   }
 
   /**
@@ -97,20 +103,37 @@ export class ShopsService {
    * @returns {Promise<object>}
    */
   async create(data, userId) {
-    const slug = await this.generateUniqueSlug(data.name)
-    const branchCode = await this.generateBranchCode(data.city)
+    // A store always serves its own PIN code; the list is matched literally,
+    // so it has to be in there.
+    const ownPin = cleanPincode(data.pincode)
+    const serviceable_pincodes = cleanPincodeList([
+      ...(isValidPincode(ownPin) ? [ownPin] : []),
+      ...(data.serviceable_pincodes || []),
+    ])
 
-    const shop = await this.repo.create({
-      ...data,
-      slug,
-      branch_code: branchCode,
-      created_by: userId,
+    let shop
+    for (let attempt = 1; !shop; attempt++) {
+      try {
+        shop = await this.repo.create({
+          ...data,
+          serviceable_pincodes,
+          slug: await this.generateUniqueSlug(data.name),
+          branch_code: await this.generateBranchCode(data.city),
+          order_prefix: await this.generateOrderPrefix(data.city, data.name),
+          created_by: userId,
+        })
+      } catch (err) {
+        // Two stores created at the same moment can pick the same code.
+        if (err?.code !== '23505' || attempt >= 3) throw err
+      }
+    }
+
+    await this.afterVisibilityChange(shop.id)
+
+    emitAudit('shop_created', {
+      actor_user_id: userId, actor_shop_id: shop.id, target_type: 'shop', target_id: shop.id,
+      before: null, after: shop,
     })
-
-    // Invalidate active shops list cache
-    await cacheDeletePattern('bakaloo:shops:active:*')
-    // A new shop can add serviceable PINs — drop the validate-pincode cache
-    invalidateServiceablePincodeCache()
 
     logger.info({ userId, shopId: shop.id, action: 'shop_created' }, 'Shop created')
 
@@ -135,12 +158,35 @@ export class ShopsService {
   }
 
   /**
+   * Live overview of one shop. `blockers` is what must be finished before the
+   * shop can be deleted; the dashboard shows it in the confirm dialog.
+   */
+  async getSummary(id) {
+    const shop = await this.repo.findById(id)
+    if (!shop) return null
+    const [summary, recent_orders] = await Promise.all([
+      this.stats.summary(id),
+      this.stats.recentOrders(id),
+    ])
+    const { open_orders, scheduled_orders, bulk_orders, supply_orders, pending_refunds } = summary
+    const blockers = { open_orders, scheduled_orders, bulk_orders, supply_orders, pending_refunds }
+    return {
+      ...summary,
+      recent_orders,
+      blockers,
+      can_delete: Object.values(blockers).every((n) => n === 0),
+    }
+  }
+
+  /**
    * List shops with filters and pagination
    * @param {object} filters - Query filters
    * @returns {Promise<object>}
    */
   async list(filters) {
-    const { shops, total } = await this.repo.findMany(filters)
+    const { shops: rows, total } = await this.repo.findMany(filters)
+    const stats = this.stats ? await this.stats.forShops(rows.map((shop) => shop.id)) : null
+    const shops = stats ? rows.map((shop) => ({ ...shop, ...stats.get(shop.id) })) : rows
     return {
       shops,
       total,
@@ -189,47 +235,26 @@ export class ShopsService {
 
     // Invalidate caches
     await cacheDel(`${CACHE_PREFIX}:${id}`)
-    await cacheDeletePattern('bakaloo:shops:active:*')
-    // Service area / active flag may have changed: validate-pincode must see
-    // the dashboard edit now, not after its 5-minute in-process TTL.
-    invalidateServiceablePincodeCache()
 
-    // Task 13.3: Trigger allocation recompute when serviceable_pincodes,
-    // delivery_radius_km, or pincode_only changes (Requirements 4.8, 4.9).
-    // Fire-and-forget — allocation recompute is a background job.
-    // Compared after normalising both sides so a legacy row with stray
-    // whitespace/duplicates is still detected as changed once it is cleaned.
-    const pincodesChanged =
-      data.serviceable_pincodes !== undefined &&
-      JSON.stringify(cleanPincodeList(data.serviceable_pincodes)) !==
-        JSON.stringify(existing.serviceable_pincodes || [])
-    const radiusChanged =
-      data.delivery_radius_km !== undefined &&
-      data.delivery_radius_km !== existing.delivery_radius_km
-    // Toggling pincode_only alone (no pincode/radius edit) must also
-    // recompute — turning it on drops any existing radius-only-matched
-    // allocations for this shop; turning it off can newly add some.
-    const pincodeOnlyChanged =
-      data.pincode_only !== undefined &&
-      data.pincode_only !== existing.pincode_only
+    // Anything that changes which customers this shop serves must re-run the
+    // customer allocation (Requirements 4.8, 4.9). DECIMAL columns come back
+    // as strings, so numbers are compared as numbers.
+    const numberChanged = (key) => data[key] !== undefined && Number(data[key]) !== Number(existing[key])
+    const areaChanged =
+      (data.serviceable_pincodes !== undefined &&
+        JSON.stringify(cleanPincodeList(data.serviceable_pincodes)) !==
+          JSON.stringify(existing.serviceable_pincodes || [])) ||
+      numberChanged('delivery_radius_km') ||
+      numberChanged('lat') ||
+      numberChanged('lng') ||
+      (data.pincode_only !== undefined && data.pincode_only !== existing.pincode_only)
+    const activeChanged = data.is_active !== undefined && data.is_active !== existing.is_active
 
-    if (pincodesChanged || radiusChanged || pincodeOnlyChanged) {
-      try {
-        await allocationQueue.add(
-          'recompute-by-shop',
-          { type: 'recompute-by-shop', shopId: id },
-          { jobId: `recompute-by-shop:${id}` }
-        )
-        logger.info(
-          { shopId: id, pincodesChanged, radiusChanged, pincodeOnlyChanged, action: 'allocation_recompute_enqueued' },
-          'Allocation recompute enqueued for shop area change'
-        )
-      } catch (err) {
-        logger.error(
-          { shopId: id, err: err.message, action: 'allocation_recompute_enqueue_failed' },
-          'Failed to enqueue allocation recompute'
-        )
-      }
+    if (areaChanged || activeChanged) {
+      await this.afterVisibilityChange(id, { staff: activeChanged })
+    } else {
+      await cacheDeletePattern('bakaloo:shops:active:*')
+      invalidateServiceablePincodeCache()
     }
 
     // R28 AC#9 / design §10 / §12.2: emit `shop_updated` only when at
@@ -258,30 +283,87 @@ export class ShopsService {
   }
 
   /**
-   * Soft-delete shop by ID
+   * The set of customers a shop serves may have changed: drop every cache that
+   * answers "which store serves me", and re-run allocation in the background.
+   *
+   * No fixed jobId: BullMQ rejects ids containing ':' and silently ignores an
+   * id it has seen in the last 24h, so either would lose a real edit.
+   */
+  async afterVisibilityChange(id, { staff = false } = {}) {
+    await cacheDeletePattern('bakaloo:shops:active:*')
+    await cacheDeletePattern('bakaloo:allocation:v1:*')
+    invalidateServiceablePincodeCache()
+    if (staff) await invalidateShopStaffCache(id)
+    try {
+      await allocationQueue.add('recompute-by-shop', { type: 'recompute-by-shop', shopId: id })
+      logger.info({ shopId: id, action: 'allocation_recompute_enqueued' }, 'Allocation recompute enqueued')
+    } catch (err) {
+      logger.error(
+        { shopId: id, err: err.message, action: 'allocation_recompute_enqueue_failed' },
+        'Failed to enqueue allocation recompute'
+      )
+    }
+  }
+
+  /**
+   * Delete a shop. The row and all its history stay (soft delete); staff
+   * logins and rider links are switched off with it. Refused while there is
+   * unfinished work.
+   *
    * @param {string} id - Shop UUID
    * @param {string} userId - Deleter's user ID
-   * @returns {Promise<{success: boolean, message?: string}>}
+   * @returns {Promise<{success: boolean, message?: string, code?: string, blockers?: object}>}
    */
-  async delete(id, userId) {
+  async delete(id, userId, { ip = null, userAgent = null, actorRole = null } = {}) {
     const existing = await this.repo.findById(id)
     if (!existing) {
       return { success: false, message: 'Shop not found', code: 'SHOP_NOT_FOUND' }
     }
 
-    const deleted = await this.repo.softDelete(id)
-    if (!deleted) {
+    const result = await this.repo.retire(id, {
+      onDeleted: (client, removed) =>
+        emitAuditInTx(client, 'shop_deleted', {
+          actor_user_id: userId, actor_role: actorRole, actor_shop_id: id,
+          target_type: 'shop', target_id: id, before: existing, after: removed,
+          ip_address: ip, user_agent: userAgent,
+        }),
+    })
+    if (result.status === 'NOT_FOUND') {
       return { success: false, message: 'Shop not found', code: 'SHOP_NOT_FOUND' }
     }
+    if (result.status === 'BLOCKED') {
+      return {
+        success: false,
+        code: 'SHOP_HAS_OPEN_WORK',
+        message: 'This store still has unfinished work. Finish or cancel it, then delete the store.',
+        blockers: result.blockers,
+      }
+    }
 
-    // Invalidate caches
     await cacheDel(`${CACHE_PREFIX}:${id}`)
-    await cacheDeletePattern('bakaloo:shops:active:*')
-    invalidateServiceablePincodeCache()
+    await this.afterVisibilityChange(id, { staff: true })
 
     logger.info({ userId, shopId: id, action: 'shop_deleted' }, 'Shop soft-deleted')
 
     return { success: true }
+  }
+
+  /**
+   * A free 3-character prefix for order numbers (FC-KOL-20261224-0001). It
+   * must be unique: orders.order_number is, and each shop counts from 1 daily.
+   */
+  async generateOrderPrefix(city, name) {
+    const used = new Set(await this.repo.listOrderPrefixes())
+    used.add('STR')
+    const letters = `${city || ''}${name || ''}`.toUpperCase().replace(/[^A-Z]/g, '')
+    const base = `${letters}XXX`.slice(0, 3)
+    if (!used.has(base)) return base
+    for (let n = 2; n <= 999; n++) {
+      const suffix = String(n)
+      const candidate = base.slice(0, 3 - suffix.length) + suffix
+      if (!used.has(candidate)) return candidate
+    }
+    throw new Error('No free order prefix left')
   }
 
   /**

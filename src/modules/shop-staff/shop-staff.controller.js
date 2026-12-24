@@ -9,32 +9,47 @@ import {
 /**
  * Resolve shop_id for shop-scoped operations (list/get/update/delete).
  *
- * Resolution order:
- *   1. URL param `:shopId` — set when routes are mounted under
- *      `/shops/:shopId/staff` (the dashboard's canonical pattern, see
- *      bakaloo-dashboard/src/services/shop-staff.service.ts). Wins over
- *      headers/JWT so a Super Admin operating on shop A can't accidentally
- *      hit shop B by leaving a stale X-Shop-Id header set.
- *   2. JWT shop_id (request.user.shopId or request.user.shop_id) — set after
- *      staff selects a shop
- *   3. X-Shop-Id header — used by Super Admin (platform ADMIN) when
- *      impersonating a shop
+ *   - A store login is always pinned to the shop in its own token. The URL and
+ *     headers are ignored, so store A can never read or edit store B's staff.
+ *   - HQ picks the shop: `:shopId` in the URL first, then X-Shop-Id, then the
+ *     legacy `shop_id` body field.
  *
  * Returns null when no shop_id is available.
- *
- * NOTE: Task 2.3 will replace this helper with dedicated shop-scope middleware.
  *
  * @param {import('fastify').FastifyRequest} request
  * @returns {string|null}
  */
 function resolveShopId(request) {
   return (
-    request.params?.shopId ||
     request.user?.shopId ||
     request.user?.shop_id ||
-    request.headers['x-shop-id'] ||
+    request.params?.shopId ||
+    request.headers?.['x-shop-id'] ||
+    request.body?.shop_id ||
     null
   )
+}
+
+/** Who is acting, in the shape the service's role hierarchy + audit expect. */
+function actorContext(request) {
+  return {
+    actorUserId: request.user?.id ?? null,
+    actorRole: request.user?.shopRole ?? request.user?.shop_role ?? null,
+    actorPlatformRole:
+      request.user?.platform_role ??
+      request.user?.platformRole ??
+      (request.user?.role === 'ADMIN' ? 'ADMIN' : null),
+    ip: request.ip ?? null,
+    userAgent: request.headers?.['user-agent'] ?? null,
+  }
+}
+
+/** Turn a `{ statusCode, code, message }` thrown by the service into a reply. */
+function sendServiceError(reply, err) {
+  if (err?.statusCode && err?.code) {
+    return reply.code(err.statusCode).send(error(err.message || 'Request failed', err.code))
+  }
+  throw err
 }
 
 /**
@@ -64,7 +79,17 @@ export class ShopStaffController {
       )
     }
 
-    const result = await this.service.create(parsed.data, request.user.id)
+    const shopId = resolveShopId(request)
+    if (!shopId) {
+      return reply.code(400).send(error('shop_id is required', 'SHOP_ID_REQUIRED'))
+    }
+
+    let result
+    try {
+      result = await this.service.create({ ...parsed.data, shop_id: shopId }, actorContext(request))
+    } catch (err) {
+      return sendServiceError(reply, err)
+    }
 
     if (!result.success) {
       const statusCode = result.code === 'STAFF_NOT_FOUND' ? 404 : 400
@@ -167,22 +192,10 @@ export class ShopStaffController {
         paramsParsed.data.id,
         bodyParsed.data,
         shopId,
-        request.user.id,
-        {
-          ip: request.ip ?? null,
-          userAgent: request.headers['user-agent'] ?? null,
-        },
+        actorContext(request),
       )
     } catch (err) {
-      // Service throws `{ statusCode, code, message }` for the
-      // empty-body and PERMISSION_INVALID branches (mirrors the
-      // pattern used by the admin/auth controller's mapError).
-      if (err && err.statusCode && err.code) {
-        return reply
-          .code(err.statusCode)
-          .send(error(err.message || 'Validation failed', err.code))
-      }
-      throw err
+      return sendServiceError(reply, err)
     }
 
     if (!result.success) {
@@ -209,7 +222,12 @@ export class ShopStaffController {
         .send(error('shop_id is required (JWT or X-Shop-Id header)', 'SHOP_ID_REQUIRED'))
     }
 
-    const result = await this.service.delete(paramsParsed.data.id, shopId, request.user.id)
+    let result
+    try {
+      result = await this.service.delete(paramsParsed.data.id, shopId, actorContext(request))
+    } catch (err) {
+      return sendServiceError(reply, err)
+    }
 
     if (!result.success) {
       const statusCode = result.code === 'STAFF_NOT_FOUND' ? 404 : 400
@@ -249,18 +267,12 @@ export class ShopStaffController {
         .send(error('shop_id is required (JWT or X-Shop-Id header)', 'SHOP_ID_REQUIRED'))
     }
 
-    const result = await this.service.resetPassword(
-      paramsParsed.data.id,
-      shopId,
-      {
-        actorUserId: request.user?.id ?? null,
-        actorRole: request.user?.shopRole ?? request.user?.shop_role ?? null,
-        actorPlatformRole:
-          request.user?.platform_role ?? request.user?.platformRole ?? null,
-        ip: request.ip ?? null,
-        userAgent: request.headers['user-agent'] ?? null,
-      },
-    )
+    let result
+    try {
+      result = await this.service.resetPassword(paramsParsed.data.id, shopId, actorContext(request))
+    } catch (err) {
+      return sendServiceError(reply, err)
+    }
 
     if (!result.success) {
       const statusCode = result.code === 'STAFF_NOT_FOUND' ? 404 : 400

@@ -84,7 +84,7 @@ export class ShopFinanceController {
     reply.header('Content-Type', 'text/csv; charset=utf-8')
     reply.header('Content-Disposition', `attachment; filename="transactions-${shopId}.csv"`)
 
-    const csvHeader = 'id,type,direction,amount,balance_after,reference_type,reference_id,order_id,status,created_at\n'
+    const csvHeader = 'id,type,direction,amount,balance_after,reference_type,reference_id,order_id,status,created_at,order_number\n'
     let csvBody = csvHeader
 
     for (const row of rows) {
@@ -99,6 +99,7 @@ export class ShopFinanceController {
         row.order_id || '',
         row.status || '',
         row.created_at ? new Date(row.created_at).toISOString() : '',
+        row.order_number || '',
       ].map((v) => `"${String(v).replace(/"/g, '""')}"`).join(',') + '\n'
     }
 

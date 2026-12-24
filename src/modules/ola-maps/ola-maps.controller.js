@@ -55,6 +55,14 @@ export class OlaMapsController {
     return reply.code(200).send(success({ configured, result }))
   }
 
+  /** GET /autocomplete — `suggestions: null` means the map service failed */
+  async autocomplete(request, reply) {
+    const { input, lat, lng } = request.query
+    const configured = await this.service.isConfigured()
+    const suggestions = configured ? await this.service.autocomplete(input, lat, lng) : []
+    return reply.code(200).send(success({ configured, suggestions }))
+  }
+
   /** GET /reverse-geocode */
   async reverseGeocode(request, reply) {
     const { lat, lng } = request.query

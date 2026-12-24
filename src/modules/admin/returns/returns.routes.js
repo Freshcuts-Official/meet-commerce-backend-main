@@ -28,7 +28,7 @@ export default async function adminReturnsRoutes(fastify) {
 
   fastify.addHook('preHandler', async (request, reply) => {
     await fastify.authenticate(request, reply)
-    await fastify.requireAdmin(request, reply)
+    await fastify.requireAdminOrStore(request, reply)
     await requireShopScope({ requireShop: false })(request, reply)
   })
 

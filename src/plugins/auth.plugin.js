@@ -6,6 +6,7 @@ import { query } from '../config/database.js'
 import { ERROR_CODES, HTTP_STATUS } from '../constants/errors.js'
 import { logger } from '../config/logger.js'
 import { ROLE_PERMISSIONS } from '../utils/permissions.js'
+import { ROLES } from '../constants/roles.js'
 import { isSessionActive } from '../utils/session.js'
 
 /**
@@ -108,6 +109,17 @@ async function authPlugin(fastify) {
       }
 
       // ── 4. Request Context Attachment (Blueprint §05.1) ────────
+      // Store staff accounts are stored with the legacy base role 'ADMIN' and
+      // carry it in their JWT. Only a user with a real HQ `platform_role` in
+      // the DB is an admin; everyone else is demoted here, once, so that no
+      // `role === 'ADMIN'` check anywhere downstream can mistake a store login
+      // for HQ. Routes that serve store staff opt in with
+      // `fastify.requireAdminOrStore` + `requireShopScope()`.
+      if (rows.length > 0 && !rows[0].platform_role && ['ADMIN', 'SUPER_ADMIN'].includes(request.user.role)) {
+        request.user.role = ROLES.STORE_STAFF
+        delete request.user.platform_role
+      }
+
       const role = request.user.platform_role || request.user.role || rows[0]?.platform_role || 'CUSTOMER'
       const permissionsSet = ROLE_PERMISSIONS[role] ? Array.from(ROLE_PERMISSIONS[role]) : []
 
@@ -169,6 +181,19 @@ async function authPlugin(fastify) {
         code: 'FORBIDDEN',
       })
     }
+  })
+
+  /**
+   * Admin area routes that also serve store staff. MUST be followed by
+   * `requireShopScope()`, and the handler must filter by `request.shopId`.
+   */
+  fastify.decorate('requireAdminOrStore', async function (request, reply) {
+    const user = request.user
+    if (user?.role === ROLES.STORE_STAFF && (user.shopId || user.shop_id)) {
+      const readOnly = (user.shopRole || user.shop_role) === 'SHOP_VIEWER'
+      if (!readOnly || request.method === 'GET') return
+    }
+    return fastify.requireAdmin(request, reply)
   })
 
   /**

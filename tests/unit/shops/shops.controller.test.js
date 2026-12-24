@@ -345,7 +345,7 @@ describe('ShopsController.delete()', () => {
       reply
     )
 
-    expect(service.delete).toHaveBeenCalledWith(SHOP_ID, USER_ID)
+    expect(service.delete).toHaveBeenCalledWith(SHOP_ID, USER_ID, expect.any(Object))
     expect(reply.code).toHaveBeenCalledWith(200)
     expect(reply.body).toMatchObject({
       success: true,

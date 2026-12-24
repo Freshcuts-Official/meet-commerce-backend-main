@@ -65,6 +65,19 @@ export class ShopsController {
   }
 
   /**
+   * GET /:id/summary — Live counts: open work, stock, team, customers, payouts
+   */
+  async summary(request, reply) {
+    const paramsParsed = shopIdParamSchema.safeParse(request.params)
+    if (!paramsParsed.success) {
+      return reply.code(400).send(error('Invalid shop ID format', 'VALIDATION_ERROR'))
+    }
+    const summary = await this.service.getSummary(paramsParsed.data.id)
+    if (!summary) return reply.code(404).send(error('Shop not found', 'SHOP_NOT_FOUND'))
+    return reply.code(200).send(success(summary, 'Shop summary fetched'))
+  }
+
+  /**
    * PATCH /:id — Update shop
    */
   async update(request, reply) {
@@ -112,10 +125,17 @@ export class ShopsController {
       return reply.code(400).send(error('Invalid shop ID format', 'VALIDATION_ERROR'))
     }
 
-    const result = await this.service.delete(paramsParsed.data.id, request.user.id)
+    const result = await this.service.delete(paramsParsed.data.id, request.user.id, {
+      ip: request.ip,
+      userAgent: request.headers?.['user-agent'] || null,
+      actorRole: request.user?.platform_role || request.user?.role || null,
+    })
 
     if (!result.success) {
-      return reply.code(404).send(error(result.message, result.code))
+      const blocked = result.code === 'SHOP_HAS_OPEN_WORK'
+      return reply
+        .code(blocked ? 409 : 404)
+        .send({ ...error(result.message, result.code), ...(blocked && { data: { blockers: result.blockers } }) })
     }
 
     return reply.code(200).send(success(null, 'Shop deleted successfully'))

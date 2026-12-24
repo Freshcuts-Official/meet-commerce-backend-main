@@ -244,6 +244,8 @@ export class SettlementService {
       const page = await this.writeRepo.listActiveShopsPage({
         afterId: cursor,
         limit: batchSize,
+        startUtc,
+        endUtc,
       })
       if (page.length === 0) break
 
@@ -498,14 +500,21 @@ export class SettlementService {
 
       // Fetch delivered orders for this shop in the period (bounded by 500)
       const { rows: orders } = await client.query(
+        // Skips orders already in the ledger: re-running a day must not
+        // record the same sale twice.
         `SELECT id, subtotal, delivery_fee, rider_id
            FROM orders
           WHERE shop_id = $1
             AND status = 'DELIVERED'
             AND delivered_at >= $2
             AND delivered_at < $3
+            AND NOT EXISTS (
+              SELECT 1 FROM shop_transactions t
+               WHERE t.reference_type = 'ORDER' AND t.reference_id = orders.id
+                 AND t.type = 'ORDER_REVENUE'
+            )
           ORDER BY delivered_at ASC
-          LIMIT 500`,
+          LIMIT 5000`,
         [shopId, startUtc, endUtc]
       )
 

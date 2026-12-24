@@ -1,4 +1,5 @@
-import { query } from '../../config/database.js'
+import { getClient, query } from '../../config/database.js'
+import { ACTIVE_ORDER_STATUSES } from '../../constants/orderStatus.js'
 import { cleanPincodeList } from '../../utils/pincode.js'
 
 /**
@@ -28,14 +29,14 @@ export class ShopsRepository {
         lat, lng, serviceable_pincodes, delivery_radius_km, pincode_only,
         operating_hours, commission_rate,
         bank_account_number, bank_ifsc, bank_name, bank_holder_name,
-        gst_number, pan_number, created_by
+        gst_number, pan_number, created_by, order_prefix, is_active
       ) VALUES (
         $1, $2, $3, $4, $5, $6,
         $7, $8, $9, $10, $11, $12, $13,
         $14, $15, $16, $17, $18,
         $19, $20,
         $21, $22, $23, $24,
-        $25, $26, $27
+        $25, $26, $27, $28, $29
       )
       RETURNING id, name, slug, branch_code, description, logo_url, banner_url,
         phone, email, address_line1, address_line2, city, state, pincode,
@@ -60,6 +61,8 @@ export class ShopsRepository {
         data.bank_name || null, data.bank_holder_name || null,
         data.gst_number || null, data.pan_number || null,
         data.created_by,
+        data.order_prefix || null,
+        data.is_active ?? true,
       ]
     )
     return rows[0]
@@ -300,17 +303,75 @@ export class ShopsRepository {
     return rows[0] || null
   }
 
-  /**
-   * Soft-delete shop by ID
-   * @param {string} id - Shop UUID
-   * @returns {Promise<boolean>}
-   */
-  async softDelete(id) {
-    const { rowCount } = await query(
-      `UPDATE shops SET deleted_at = NOW(), updated_at = NOW()
-       WHERE id = $1 AND deleted_at IS NULL`,
-      [id]
+  /** Every order prefix in use, including deleted shops (their orders remain). */
+  async listOrderPrefixes() {
+    const { rows } = await query(
+      `SELECT order_prefix FROM shops WHERE order_prefix IS NOT NULL AND order_prefix <> ''`
     )
-    return rowCount > 0
+    return rows.map((r) => r.order_prefix)
+  }
+
+  /**
+   * Retire a shop in one transaction. Orders, stock, ledger and settlement
+   * rows are never touched: several of their foreign keys cascade, so the
+   * `shops` row itself must always stay.
+   *
+   * Locks the row first; checkout takes the same row FOR SHARE, so an order
+   * can never slip in between the open-work check and the delete.
+   *
+   * @returns {Promise<{status: 'NOT_FOUND'|'BLOCKED'|'DELETED', blockers?: object, staffUserIds?: string[]}>}
+   */
+  async retire(id, { onDeleted } = {}) {
+    const client = await getClient()
+    try {
+      await client.query('BEGIN')
+      const { rows: locked } = await client.query(
+        `SELECT id FROM shops WHERE id = $1 AND deleted_at IS NULL FOR UPDATE`,
+        [id]
+      )
+      if (!locked[0]) {
+        await client.query('ROLLBACK')
+        return { status: 'NOT_FOUND' }
+      }
+
+      const { rows: open } = await client.query(
+        `SELECT
+           (SELECT COUNT(*)::int FROM orders WHERE shop_id = $1 AND status = ANY($2::text[])) AS open_orders,
+           (SELECT COUNT(*)::int FROM scheduled_orders WHERE shop_id = $1 AND status IN ('SCHEDULED', 'PROCESSING')) AS scheduled_orders,
+           (SELECT COUNT(*)::int FROM bulk_orders WHERE shop_id = $1 AND status IN ('SUBMITTED', 'CONFIRMED', 'PROCESSING', 'READY')) AS bulk_orders,
+           (SELECT COUNT(*)::int FROM procurement_supply_orders WHERE shop_id = $1
+               AND status NOT IN ('RECEIVED', 'CLOSED', 'CANCELLED', 'REJECTED_AT_RECEIPT')) AS supply_orders,
+           (SELECT COUNT(*)::int FROM refund_requests WHERE shop_id = $1 AND status IN ('PENDING', 'PROCESSING')) AS pending_refunds`,
+        [id, ACTIVE_ORDER_STATUSES]
+      )
+      if (Object.values(open[0]).some((n) => n > 0)) {
+        await client.query('ROLLBACK')
+        return { status: 'BLOCKED', blockers: open[0] }
+      }
+
+      await client.query(
+        `UPDATE shops SET deleted_at = NOW(), is_active = false, updated_at = NOW() WHERE id = $1`,
+        [id]
+      )
+      const { rows: staff } = await client.query(
+        `UPDATE shop_staff SET is_active = false, deleted_at = NOW(), updated_at = NOW()
+          WHERE shop_id = $1 AND deleted_at IS NULL RETURNING user_id`,
+        [id]
+      )
+      const { rowCount: riders } = await client.query(
+        `UPDATE rider_store_assignments SET is_active = false, updated_at = NOW()
+          WHERE shop_id = $1 AND is_active`,
+        [id]
+      )
+      await client.query(`DELETE FROM vendor_store_assignments WHERE shop_id = $1`, [id])
+      if (onDeleted) await onDeleted(client, { staff: staff.length, riders })
+      await client.query('COMMIT')
+      return { status: 'DELETED', staffUserIds: staff.map((r) => r.user_id) }
+    } catch (err) {
+      await client.query('ROLLBACK').catch(() => {})
+      throw err
+    } finally {
+      client.release()
+    }
   }
 }

@@ -396,7 +396,6 @@ export class AllocationService {
       const job = await this.queue.add(
         "recompute-by-shop",
         { type: "recompute-by-shop", shopId },
-        { jobId: `recompute-by-shop:${shopId}` },
       );
       logger.info(
         { shopId, jobId: job.id, action: "allocation_job_enqueued" },

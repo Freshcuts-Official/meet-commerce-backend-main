@@ -207,10 +207,20 @@ export class ShopFinancialsWriteRepository {
    * @param {number} [options.limit=50]
    * @returns {Promise<Array<{id: string, commission_rate: number|string}>>}
    */
-  async listActiveShopsPage({ afterId = null, limit = 50 } = {}) {
+  async listActiveShopsPage({ afterId = null, limit = 50, startUtc = null, endUtc = null } = {}) {
     const params = []
     let where = 'is_active = true AND deleted_at IS NULL'
     let idx = 1
+
+    // A shop paused or deleted since still has to be settled for the orders
+    // it delivered in the period.
+    if (startUtc && endUtc) {
+      where = `((${where}) OR EXISTS (
+        SELECT 1 FROM orders o
+         WHERE o.shop_id = shops.id AND o.status = 'DELIVERED'
+           AND o.delivered_at >= $${idx++} AND o.delivered_at < $${idx++}))`
+      params.push(startUtc, endUtc)
+    }
 
     if (afterId) {
       where += ` AND id > $${idx++}`
@@ -242,7 +252,7 @@ export class ShopFinancialsWriteRepository {
     const { rows } = await query(
       `SELECT commission_rate
          FROM shops
-        WHERE id = $1 AND deleted_at IS NULL`,
+        WHERE id = $1`,
       [shopId]
     )
     return Number(rows[0]?.commission_rate) || 0

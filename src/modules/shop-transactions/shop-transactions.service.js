@@ -1,3 +1,4 @@
+import { directionOf } from './ledger-direction.js'
 import { cacheGet, cacheSet, cacheDeletePattern } from '../../utils/cache.js'
 import { logger } from '../../config/logger.js'
 import { emitInTx as emitAuditInTx } from '../../utils/audit-log.js'
@@ -304,6 +305,7 @@ export class LedgerWriteService {
       reference_id: v.referenceId ?? null,
       description: v.description ?? null,
       created_by: v.createdBy ?? null,
+      direction: directionOf(v.type),
     })
 
     // 3b) Emit `transaction_posted` audit on the SAME transactional client

@@ -299,15 +299,14 @@ describe('AllocationService.enqueueShopAreaChange()', () => {
     service = new AllocationService(repo, { queue })
   })
 
-  it('enqueues a recompute-by-shop job with deterministic jobId for idempotency', async () => {
+  it('enqueues a recompute-by-shop job without a fixed jobId (BullMQ rejects colons and ignores repeats)', async () => {
     queue.add.mockResolvedValue({ id: 'job-1' })
 
     const id = await service.enqueueShopAreaChange(SHOP_A)
 
     expect(queue.add).toHaveBeenCalledWith(
       'recompute-by-shop',
-      { type: 'recompute-by-shop', shopId: SHOP_A },
-      { jobId: `recompute-by-shop:${SHOP_A}` }
+      { type: 'recompute-by-shop', shopId: SHOP_A }
     )
     expect(id).toBe('job-1')
   })
@@ -545,7 +544,6 @@ describe('AllocationService.enqueueShopAreaChange() — job naming + logging', (
     await service.enqueueShopAreaChange(SHOP_A)
     expect(queue.add).toHaveBeenCalledWith(
       'recompute-by-shop',
-      expect.any(Object),
       expect.any(Object)
     )
   })

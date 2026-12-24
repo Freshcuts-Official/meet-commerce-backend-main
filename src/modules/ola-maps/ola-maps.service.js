@@ -112,6 +112,32 @@ export class OlaMapsService {
   }
 
   /**
+   * Address suggestions for a search box, nearest first when a point is given.
+   * @returns {Promise<Array<{id: string, title: string, subtitle: string, lat: number, lng: number}>|null>}
+   */
+  async autocomplete(input, lat, lng) {
+    const apiKey = await this._getApiKey()
+    if (!apiKey) return null
+    const near = Number.isFinite(lat) && Number.isFinite(lng) ? { location: `${lat},${lng}` } : {}
+    const body = await this._get('/places/v1/autocomplete', { input, ...near }, apiKey)
+    if (!Array.isArray(body?.predictions)) return null
+    return body.predictions
+      .map((p) => {
+        const description = p.description || ''
+        const title = p.structured_formatting?.main_text || description.split(',')[0]
+        return {
+          id: p.place_id || p.reference || description,
+          title,
+          subtitle: p.structured_formatting?.secondary_text || description,
+          lat: Number(p.geometry?.location?.lat ?? NaN),
+          lng: Number(p.geometry?.location?.lng ?? NaN),
+        }
+      })
+      .filter((s) => s.title && Number.isFinite(s.lat) && Number.isFinite(s.lng))
+      .slice(0, 6)
+  }
+
+  /**
    * A key-embedded URL for Ola's static (raster) map image API — used as a
    * fallback for the mobile address picker, whose interactive MapLibreMap
    * renders a solid black surface on some Android devices/OS versions (a

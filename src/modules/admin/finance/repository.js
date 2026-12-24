@@ -1,4 +1,5 @@
 import { query } from '../../../config/database.js'
+import { directionSql, withDirection } from '../../shop-transactions/ledger-direction.js'
 
 /**
  * Admin Finance repository — HQ-scoped finance SQL (task 8.9).
@@ -86,7 +87,7 @@ export class AdminFinanceRepository {
       params.push(type)
     }
     if (direction) {
-      conditions.push(`direction = $${idx++}`)
+      conditions.push(`${directionSql()} = $${idx++}`)
       params.push(direction)
     }
     if (from instanceof Date) {
@@ -118,7 +119,7 @@ export class AdminFinanceRepository {
     ])
 
     return {
-      items: dataResult.rows,
+      items: dataResult.rows.map(withDirection),
       total: countResult.rows[0]?.total || 0,
     }
   }
@@ -223,7 +224,7 @@ export class AdminFinanceRepository {
       params.push(type)
     }
     if (direction) {
-      conditions.push(`t.direction = $${idx++}`)
+      conditions.push(`${directionSql('t.type')} = $${idx++}`)
       params.push(direction)
     }
     if (startDate) {
@@ -259,7 +260,7 @@ export class AdminFinanceRepository {
     ])
 
     return {
-      items: dataResult.rows,
+      items: dataResult.rows.map(withDirection),
       total: countResult.rows[0]?.total || 0,
     }
   }

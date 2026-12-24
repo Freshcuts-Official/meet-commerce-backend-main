@@ -104,6 +104,9 @@ export default async function shopStaffRoutes(fastify) {
         required: ['id'],
         properties: {
           id: { type: 'string', format: 'uuid' },
+          // Undeclared params are stripped (AJV removeAdditional), which would
+          // lose the shop when mounted under /shops/:shopId/staff.
+          shopId: { type: 'string', format: 'uuid' },
         },
       },
     },
@@ -122,6 +125,7 @@ export default async function shopStaffRoutes(fastify) {
         required: ['id'],
         properties: {
           id: { type: 'string', format: 'uuid' },
+          shopId: { type: 'string', format: 'uuid' },
         },
       },
     },
@@ -142,6 +146,7 @@ export default async function shopStaffRoutes(fastify) {
         required: ['id'],
         properties: {
           id: { type: 'string', format: 'uuid' },
+          shopId: { type: 'string', format: 'uuid' },
         },
       },
     },
@@ -168,6 +173,7 @@ export default async function shopStaffRoutes(fastify) {
         required: ['id'],
         properties: {
           id: { type: 'string', format: 'uuid' },
+          shopId: { type: 'string', format: 'uuid' },
         },
       },
     },
@@ -198,6 +204,7 @@ export default async function shopStaffRoutes(fastify) {
         required: ['id'],
         properties: {
           id: { type: 'string', format: 'uuid' },
+          shopId: { type: 'string', format: 'uuid' },
         },
       },
     },

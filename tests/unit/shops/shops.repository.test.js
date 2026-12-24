@@ -17,6 +17,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const databaseMock = vi.hoisted(() => ({
   query: vi.fn(),
+  getClient: vi.fn(),
 }))
 vi.mock('../../../src/config/database.js', () => databaseMock)
 
@@ -98,28 +99,37 @@ describe('ShopsRepository.findMany — soft-delete predicate (Req 15.3)', () => 
   })
 })
 
-describe('ShopsRepository.softDelete — converts hard delete to soft delete (Req 15.2)', () => {
-  it('issues UPDATE … SET deleted_at = NOW() instead of DELETE FROM shops', async () => {
-    databaseMock.query.mockResolvedValue({ rows: [], rowCount: 1 })
-    const repo = new ShopsRepository()
-    const ok = await repo.softDelete(SHOP_ID)
+describe('ShopsRepository.retire — delete without losing history (Req 15.2)', () => {
+  const run = async (openOrders) => {
+    const sql = []
+    const client = {
+      release: vi.fn(),
+      query: vi.fn(async (text) => {
+        sql.push(text)
+        if (text.includes('FOR UPDATE')) return { rows: [{ id: SHOP_ID }] }
+        if (text.includes('AS open_orders')) return { rows: [{ open_orders: openOrders, supply_orders: 0 }] }
+        return { rows: [], rowCount: 0 }
+      }),
+    }
+    databaseMock.getClient.mockResolvedValue(client)
+    const result = await new ShopsRepository().retire(SHOP_ID)
+    expect(client.release).toHaveBeenCalled()
+    return { result, sql: sql.join('\n') }
+  }
 
-    const [sql, params] = databaseMock.query.mock.calls[0]
-    expect(sql).toMatch(/UPDATE\s+shops/i)
-    expect(sql).toMatch(/SET\s+deleted_at\s*=\s*NOW\(\)/i)
-    expect(sql).not.toMatch(/DELETE\s+FROM\s+shops/i)
-    // Idempotent: the WHERE guard prevents double soft-delete from
-    // bumping updated_at on an already-deleted row.
-    expect(sql).toMatch(/WHERE\s+id\s*=\s*\$1\s+AND\s+deleted_at\s+IS\s+NULL/i)
-    expect(params).toEqual([SHOP_ID])
-    expect(ok).toBe(true)
+  it('soft-deletes the shop and never removes the row, orders, stock or money', async () => {
+    const { result, sql } = await run(0)
+    expect(result.status).toBe('DELETED')
+    expect(sql).toMatch(/UPDATE shops SET deleted_at = NOW\(\), is_active = false/)
+    expect(sql).toContain('COMMIT')
+    expect(sql).not.toMatch(/DELETE FROM (shops|orders|shop_products|shop_financials|shop_transactions)/)
   })
 
-  it('returns false when no row was updated (already deleted or missing)', async () => {
-    databaseMock.query.mockResolvedValue({ rows: [], rowCount: 0 })
-    const repo = new ShopsRepository()
-    const ok = await repo.softDelete(SHOP_ID)
-    expect(ok).toBe(false)
+  it('changes nothing while orders are open', async () => {
+    const { result, sql } = await run(1)
+    expect(result).toMatchObject({ status: 'BLOCKED', blockers: { open_orders: 1 } })
+    expect(sql).toContain('ROLLBACK')
+    expect(sql).not.toMatch(/UPDATE shop|COMMIT/)
   })
 })
 

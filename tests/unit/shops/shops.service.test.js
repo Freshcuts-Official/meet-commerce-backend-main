@@ -45,7 +45,8 @@ function createRepoMock() {
     findByBranchCode: vi.fn(),
     findMany: vi.fn(),
     update: vi.fn(),
-    softDelete: vi.fn(),
+    retire: vi.fn(),
+    listOrderPrefixes: vi.fn().mockResolvedValue([]),
   }
 }
 
@@ -386,11 +387,11 @@ describe('ShopsService.delete()', () => {
 
   it('soft-deletes via repo, invalidates caches, logs action', async () => {
     repo.findById.mockResolvedValue(MOCK_SHOP)
-    repo.softDelete.mockResolvedValue(true)
+    repo.retire.mockResolvedValue({ status: 'DELETED', staffUserIds: [] })
 
     const result = await service.delete(SHOP_ID, USER_ID)
 
-    expect(repo.softDelete).toHaveBeenCalledWith(SHOP_ID)
+    expect(repo.retire).toHaveBeenCalledWith(SHOP_ID, expect.any(Object))
     expect(cacheDel).toHaveBeenCalledWith(`bakaloo:shops:v1:${SHOP_ID}`)
     expect(cacheDeletePattern).toHaveBeenCalledWith('bakaloo:shops:active:*')
     expect(logger.info).toHaveBeenCalledWith(
@@ -405,7 +406,7 @@ describe('ShopsService.delete()', () => {
 
     const result = await service.delete(SHOP_ID, USER_ID)
 
-    expect(repo.softDelete).not.toHaveBeenCalled()
+    expect(repo.retire).not.toHaveBeenCalled()
     expect(result).toEqual({
       success: false,
       message: 'Shop not found',
@@ -413,9 +414,9 @@ describe('ShopsService.delete()', () => {
     })
   })
 
-  it('returns SHOP_NOT_FOUND if repo.softDelete returns false', async () => {
+  it('returns SHOP_NOT_FOUND if the shop disappears before the lock', async () => {
     repo.findById.mockResolvedValue(MOCK_SHOP)
-    repo.softDelete.mockResolvedValue(false)
+    repo.retire.mockResolvedValue({ status: 'NOT_FOUND' })
 
     const result = await service.delete(SHOP_ID, USER_ID)
 
@@ -491,6 +492,68 @@ describe('ShopsService.generateBranchCode()', () => {
 // ═══════════════════════════════════════════════════════════
 // Service-area edits must not leave stale PIN / allocation state behind
 // ═══════════════════════════════════════════════════════════
+describe('ShopsService — new stores and safe delete', () => {
+  const SHOP_ID = '550e8400-e29b-41d4-a716-446655440000'
+  let repo
+  let service
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    repo = createRepoMock()
+    service = new ShopsService(repo)
+    repo.findSlugsLike.mockResolvedValue([])
+    repo.findByBranchCode.mockResolvedValue(null)
+    repo.create.mockResolvedValue({ id: SHOP_ID })
+  })
+
+  it('always serves its own PIN and gets an unused 3-character order prefix', async () => {
+    repo.listOrderPrefixes.mockResolvedValue(['BAN', 'BA2'])
+    await service.create({ ...VALID_SHOP_INPUT, serviceable_pincodes: ['560001'] }, 'u')
+    expect(repo.create.mock.calls[0][0]).toMatchObject({
+      serviceable_pincodes: ['560038', '560001'],
+      order_prefix: 'BA3',
+    })
+  })
+
+  it('never hands out the shared STR fallback', async () => {
+    expect(await service.generateOrderPrefix('Strand', '')).toBe('ST2')
+  })
+
+  it('retries when a store created at the same moment took the code', async () => {
+    repo.create.mockRejectedValueOnce(Object.assign(new Error('dup'), { code: '23505' }))
+    await expect(service.create({ ...VALID_SHOP_INPUT }, 'u')).resolves.toEqual({ id: SHOP_ID })
+    expect(repo.create).toHaveBeenCalledTimes(2)
+  })
+
+  it('refuses to delete a store with unfinished work and says what is left', async () => {
+    repo.findById.mockResolvedValue({ id: SHOP_ID })
+    repo.retire.mockResolvedValue({ status: 'BLOCKED', blockers: { open_orders: 2 } })
+    expect(await service.delete(SHOP_ID, 'u')).toMatchObject({
+      success: false, code: 'SHOP_HAS_OPEN_WORK', blockers: { open_orders: 2 },
+    })
+    expect(allocationQueue.add).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['moving the pin', { lat: 22.6 }],
+    ['deactivating', { is_active: false }],
+  ])('%s re-matches customers', async (_name, change) => {
+    const row = { id: SHOP_ID, lat: '22.50000000', lng: '88.30000000', is_active: true, delivery_radius_km: '5.00' }
+    repo.findById.mockResolvedValue(row)
+    repo.update.mockResolvedValue({ ...row, ...change })
+    await service.update(SHOP_ID, change, 'u')
+    expect(allocationQueue.add).toHaveBeenCalledTimes(1)
+  })
+
+  it('saving the same numbers does not (DECIMAL columns come back as strings)', async () => {
+    const row = { id: SHOP_ID, lat: '22.50000000', lng: '88.30000000', is_active: true, delivery_radius_km: '5.00' }
+    repo.findById.mockResolvedValue(row)
+    repo.update.mockResolvedValue(row)
+    await service.update(SHOP_ID, { lat: 22.5, lng: 88.3, delivery_radius_km: 5, is_active: true }, 'u')
+    expect(allocationQueue.add).not.toHaveBeenCalled()
+  })
+})
+
 describe('ShopsService — service-area change side effects', () => {
   const SHOP_ID = '550e8400-e29b-41d4-a716-446655440000'
   const USER_ID = '660e8400-e29b-41d4-a716-446655440000'
@@ -531,8 +594,7 @@ describe('ShopsService — service-area change side effects', () => {
 
     expect(allocationQueue.add).toHaveBeenCalledWith(
       'recompute-by-shop',
-      { type: 'recompute-by-shop', shopId: SHOP_ID },
-      { jobId: `recompute-by-shop:${SHOP_ID}` }
+      { type: 'recompute-by-shop', shopId: SHOP_ID }
     )
   })
 
@@ -564,7 +626,7 @@ describe('ShopsService — service-area change side effects', () => {
 
     setCachedServiceablePincodes(new Set(['700016']))
     repo.findById.mockResolvedValue(shopRow(['700016']))
-    repo.softDelete.mockResolvedValue(true)
+    repo.retire.mockResolvedValue({ status: 'DELETED', staffUserIds: [] })
     await service.delete(SHOP_ID, USER_ID)
     expect(getCachedServiceablePincodes()).toBeUndefined()
   })

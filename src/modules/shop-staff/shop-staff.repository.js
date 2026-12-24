@@ -149,7 +149,7 @@ export class ShopStaffRepository {
    */
   async findUserByEmailCI(email) {
     const { rows } = await query(
-      `SELECT id, email
+      `SELECT id, email, phone, role, platform_role
        FROM users
        WHERE LOWER(email) = LOWER($1)
        LIMIT 1`,
@@ -635,5 +635,48 @@ export class ShopStaffRepository {
       [shopId, roles]
     )
     return rows.map((r) => r.user_id)
+  }
+
+  /** Any assignment row, including a removed one (user+shop is unique forever). */
+  async findByUserAndShopAny(userId, shopId) {
+    const { rows } = await query(
+      `SELECT id, user_id, shop_id, role, permissions, is_active, deleted_at
+         FROM shop_staff WHERE user_id = $1 AND shop_id = $2`,
+      [userId, shopId]
+    )
+    return rows[0] || null
+  }
+
+  /** Add an existing account to a shop, reviving a previously removed row. */
+  async reattachWithClient(client, data) {
+    const { rows } = await client.query(
+      `INSERT INTO shop_staff (user_id, shop_id, role, permissions, invited_by)
+       VALUES ($1, $2, $3, $4::jsonb, $5)
+       ON CONFLICT (user_id, shop_id) DO UPDATE
+         SET role = EXCLUDED.role, permissions = EXCLUDED.permissions,
+             invited_by = EXCLUDED.invited_by, is_active = true,
+             deleted_at = NULL, updated_at = NOW()
+       RETURNING id, user_id, shop_id, role, permissions,
+         is_active, invited_by, created_at, updated_at`,
+      [data.user_id, data.shop_id, data.role, JSON.stringify(data.permissions || []), data.invited_by || null]
+    )
+    return rows[0]
+  }
+
+  async reattach(data) {
+    return this.reattachWithClient({ query }, data)
+  }
+
+  /** Invalidate every token already issued to this user. */
+  async endUserSessions(userId) {
+    await query(
+      `UPDATE users SET session_version = session_version + 1, updated_at = NOW() WHERE id = $1`,
+      [userId]
+    )
+  }
+
+  async isHqUser(userId) {
+    const { rows } = await query(`SELECT platform_role FROM users WHERE id = $1`, [userId])
+    return Boolean(rows[0]?.platform_role)
   }
 }

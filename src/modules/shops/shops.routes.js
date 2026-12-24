@@ -1,6 +1,7 @@
 import { ShopsController } from './shops.controller.js'
 import { ShopsService } from './shops.service.js'
 import { ShopsRepository } from './shops.repository.js'
+import { ShopStatsRepository } from './shops.stats.repository.js'
 
 /**
  * Shops routes plugin
@@ -9,7 +10,7 @@ import { ShopsRepository } from './shops.repository.js'
  */
 export default async function shopRoutes(fastify) {
   const repository = new ShopsRepository()
-  const service = new ShopsService(repository)
+  const service = new ShopsService(repository, new ShopStatsRepository())
   const controller = new ShopsController(service)
 
   // All shop routes require authentication + ADMIN role
@@ -68,6 +69,21 @@ export default async function shopRoutes(fastify) {
     },
     preHandler: adminPreHandlers,
   }, controller.getOne.bind(controller))
+
+  // GET /:id/summary — Live counts for the store page and delete dialog
+  fastify.get('/:id/summary', {
+    schema: {
+      tags: ['Shops'],
+      summary: 'Live store summary [Super Admin]',
+      security: [{ bearerAuth: [] }],
+      params: {
+        type: 'object',
+        required: ['id'],
+        properties: { id: { type: 'string', format: 'uuid' } },
+      },
+    },
+    preHandler: adminPreHandlers,
+  }, controller.summary.bind(controller))
 
   // PATCH /:id — Update shop
   fastify.patch('/:id', {

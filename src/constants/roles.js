@@ -12,6 +12,8 @@ export const ROLES = Object.freeze({
   // ── Admin / HQ Platform Roles (8) ──────────────────────────────────
   SUPER_ADMIN: 'SUPER_ADMIN',
   ADMIN: 'ADMIN',
+  // Request-time only (never stored): a store login, see plugins/auth.plugin.js
+  STORE_STAFF: 'STORE_STAFF',
   HQ_MANAGER: 'HQ_MANAGER',
   SUPPORT_AGENT: 'SUPPORT_AGENT',
   FINANCE_USER: 'FINANCE_USER',

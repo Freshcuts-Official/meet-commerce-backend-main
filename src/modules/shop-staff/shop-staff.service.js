@@ -150,6 +150,38 @@ function allowedTargetRoles({ invitedByPlatformRole, invitedByRole }) {
 }
 
 /**
+ * A store login may only hand out store permissions, never HQ ones.
+ * HQ callers and legacy callers with no known role are not restricted.
+ */
+function assertGrantable(ctx, permissions) {
+  if (!ctx.actorRole || ctx.actorPlatformRole) return
+  const storeLevel = new Set(SHOP_ROLE_DEFAULT_PERMISSIONS.SHOP_ADMIN)
+  if (permissions.some((perm) => !storeLevel.has(perm))) {
+    throw makeServiceError(
+      403,
+      ERROR_CODES.STAFF_ROLE_FORBIDDEN,
+      'You can only give permissions that belong to your store',
+    )
+  }
+}
+
+/** The role hierarchy applied to editing/removing an existing member. */
+function assertCanManage(ctx, ...roles) {
+  if (!ctx.actorRole && !ctx.actorPlatformRole) return
+  const allowed = allowedTargetRoles({
+    invitedByRole: ctx.actorRole,
+    invitedByPlatformRole: ctx.actorPlatformRole,
+  })
+  if (!allowed || roles.some((role) => role && !allowed.has(role))) {
+    throw makeServiceError(
+      403,
+      ERROR_CODES.STAFF_ROLE_FORBIDDEN,
+      'Your role is not permitted to manage this staff member',
+    )
+  }
+}
+
+/**
  * Shop Staff service — business logic for shop staff management.
  *
  * Enforces:
@@ -281,6 +313,13 @@ export class ShopStaffService {
     // ── 1. Determine target role + body shape ───────────────────────
     const role = data.role
     const isNewUserShape = !data.user_id
+    if (!isNewUserShape && ctx.actorRole && !ctx.actorPlatformRole) {
+      throw makeServiceError(
+        403,
+        ERROR_CODES.STAFF_ROLE_FORBIDDEN,
+        'Add staff with their name and email',
+      )
+    }
 
     // ── 2. Role-creation hierarchy (R16.9–R16.13, R16.20, R20.11) ─
     // Run BEFORE any DB lookups so we never leak shop staff existence
@@ -331,6 +370,7 @@ export class ShopStaffService {
       }
       permissions = data.permissions
     }
+    assertGrantable(ctx, permissions)
 
     // ── 4. Branch by body shape ────────────────────────────────────
     if (isNewUserShape) {
@@ -386,7 +426,10 @@ export class ShopStaffService {
       }
     }
 
-    const createdStaff = await this.repo.create({
+    // Upsert where available: a person removed earlier still has a row, and
+    // (user, shop) is unique.
+    const insert = this.repo.reattach ? (row) => this.repo.reattach(row) : (row) => this.repo.create(row)
+    const createdStaff = await insert({
       user_id: userId,
       shop_id: shopId,
       role,
@@ -486,11 +529,9 @@ export class ShopStaffService {
     if (typeof this.repo.findUserByEmailCI === 'function') {
       const dup = await this.repo.findUserByEmailCI(email)
       if (dup) {
-        throw makeServiceError(
-          409,
-          ERROR_CODES.EMAIL_TAKEN,
-          'A user with this email already exists',
-        )
+        return this._attachExistingStaffAccount({
+          user: dup, ctx, shopId, role, permissions, tempPassword, plaintextPassword,
+        })
       }
     }
 
@@ -533,6 +574,13 @@ export class ShopStaffService {
         })
         if (dup) {
           await client.query('ROLLBACK')
+          if (phone && dup.phone === phone && dup.email?.toLowerCase() !== email) {
+            throw makeServiceError(
+              409,
+              'PHONE_TAKEN',
+              'This phone number already belongs to another account. Use another number or leave it blank.',
+            )
+          }
           throw makeServiceError(
             409,
             ERROR_CODES.EMAIL_TAKEN,
@@ -660,6 +708,88 @@ export class ShopStaffService {
         : createdStaff
 
     return { success: true, data: responseBody }
+  }
+
+  /**
+   * "Add staff" with an email that already has an account. Re-hiring someone,
+   * or sharing one person between two stores, must work; taking over an HQ,
+   * customer or rider account must not.
+   *
+   * @private
+   */
+  async _attachExistingStaffAccount({
+    user, ctx, shopId, role, permissions, tempPassword, plaintextPassword,
+  }) {
+    const taken = (message) => makeServiceError(409, ERROR_CODES.EMAIL_TAKEN, message)
+    if (user.role !== 'ADMIN' || user.platform_role) {
+      throw taken('This email is already used by another FreshCuts account. Use a different email.')
+    }
+
+    const activeShops = await this.repo.countActiveByUser(user.id)
+    const history = await this.repo.findByUserAndShopAny(user.id, shopId)
+    if (history && !history.deleted_at) {
+      return {
+        success: false,
+        message: 'This person already works at this store',
+        code: 'STAFF_ALREADY_ASSIGNED',
+      }
+    }
+    // A store cannot pull in another store's staff by guessing an email.
+    if (ctx.actorRole && !ctx.actorPlatformRole && activeShops > 0) {
+      throw taken('This email is already used by another store. Ask HQ to add this person.')
+    }
+    if (activeShops >= MAX_SHOPS_PER_USER) {
+      return {
+        success: false,
+        message: `User cannot be assigned to more than ${MAX_SHOPS_PER_USER} shops`,
+        code: 'STAFF_SHOP_LIMIT',
+      }
+    }
+
+    // Someone still working elsewhere keeps their own password.
+    const issueNewLogin = activeShops === 0
+    const passwordHash = issueNewLogin ? await bcrypt.hash(plaintextPassword, BCRYPT_COST) : null
+
+    const client = await getClient()
+    let staff
+    try {
+      await client.query('BEGIN')
+      staff = await this.repo.reattachWithClient(client, {
+        user_id: user.id, shop_id: shopId, role, permissions, invited_by: ctx.actorUserId,
+      })
+      if (issueNewLogin) await this.repo.resetPasswordTx(client, user.id, passwordHash)
+      await emitAuditInTx(client, 'staff_created', {
+        actor_user_id: ctx.actorUserId,
+        actor_role: ctx.actorPlatformRole || ctx.actorRole || null,
+        actor_shop_id: shopId,
+        target_type: 'shop_staff',
+        target_id: staff.id,
+        before: history,
+        after: { id: staff.id, shop_id: shopId, user_id: user.id, role, permissions, existing_account: true },
+        ip_address: ctx.ip,
+        user_agent: ctx.userAgent,
+      })
+      await client.query('COMMIT')
+    } catch (err) {
+      await client.query('ROLLBACK').catch(() => {})
+      throw err
+    } finally {
+      client.release()
+    }
+
+    await invalidateStaffActiveCache(user.id, shopId)
+    logger.info(
+      { userId: ctx.actorUserId, shopId, targetUserId: user.id, role, action: 'shop_staff_reattached' },
+      'Existing staff account added to shop',
+    )
+    return {
+      success: true,
+      data: {
+        ...staff,
+        existing_account: true,
+        ...(issueNewLogin && tempPassword ? { temp_password: tempPassword } : {}),
+      },
+    }
   }
 
   /**
@@ -826,7 +956,17 @@ export class ShopStaffService {
     // ── 4. Apply patch ─────────────────────────────────────────────
     // Repository already implements PATCH semantics: only fields
     // whose value is not `undefined` appear in the SET clause.
-    const updated = await this.repo.update(id, shopId, data)
+    assertCanManage(ctx, existing.role, data.role)
+    if (data.permissions !== undefined) assertGrantable(ctx, data.permissions)
+
+    // A new role means that role's permissions. Without this a demoted admin
+    // would silently keep every admin permission.
+    const changes = { ...data }
+    if (data.role !== undefined && data.role !== existing.role && data.permissions === undefined) {
+      changes.permissions = [...(SHOP_ROLE_DEFAULT_PERMISSIONS[data.role] ?? [])].sort()
+    }
+
+    const updated = await this.repo.update(id, shopId, changes)
     if (!updated) {
       return {
         success: false,
@@ -841,6 +981,12 @@ export class ShopStaffService {
     // shop_staff.is_active AND shop_staff.deleted_at AND shop.is_active —
     // any of those can change here.
     await invalidateStaffActiveCache(updated.user_id, updated.shop_id)
+
+    // Role and permissions live inside the login token, so end the current
+    // session: the next sign-in picks up the new access.
+    const accessChanged =
+      changes.role !== undefined || changes.permissions !== undefined || data.is_active === false
+    if (accessChanged) await this.repo.endUserSessions?.(updated.user_id)
 
     // ── 5. Audit (fire-and-forget) ─────────────────────────────────
     // The mutation has already committed — using emitInTx here would
@@ -948,6 +1094,8 @@ export class ShopStaffService {
     }
 
     // ── 2. Transactional soft-delete + audit (R28 AC#6) ───────────
+    assertCanManage(ctx, existing.role)
+
     const client = await getClient()
     try {
       await client.query('BEGIN')
@@ -1005,6 +1153,7 @@ export class ShopStaffService {
     // back we would have re-thrown above and skipped this line, leaving
     // the cache untouched — coherent with the unchanged DB state.
     await invalidateStaffActiveCache(existing.user_id, existing.shop_id)
+    await this.repo.endUserSessions?.(existing.user_id)
 
     logger.info(
       {
@@ -1102,6 +1251,26 @@ export class ShopStaffService {
     // Reuses the same generator as `create()` so the complexity
     // guarantees (R20 AC#3) and the 12-char length budget are
     // identical across the two flows.
+    assertCanManage(actorCtx, existing.role)
+    if (
+      actorCtx.actorRole &&
+      !actorCtx.actorPlatformRole &&
+      (await this.repo.countActiveByUser(existing.user_id)) > 1
+    ) {
+      throw makeServiceError(
+        403,
+        ERROR_CODES.STAFF_ROLE_FORBIDDEN,
+        'This person also works at another store. Ask HQ to reset their password.',
+      )
+    }
+    if (await this.repo.isHqUser?.(existing.user_id)) {
+      throw makeServiceError(
+        403,
+        ERROR_CODES.STAFF_ROLE_FORBIDDEN,
+        'This person has an HQ login. Their password can only be changed by HQ.',
+      )
+    }
+
     const tempPassword = generateTempPassword()
 
     // ── 3. bcrypt cost 12 (R20 AC#12) ──────────────────────────────

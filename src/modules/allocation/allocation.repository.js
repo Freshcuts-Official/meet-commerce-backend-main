@@ -356,11 +356,12 @@ export class AllocationRepository {
 
     const { rows } = await query(
       `WITH target AS (
-         SELECT id, lat, lng, serviceable_pincodes, delivery_radius_km, pincode_only
+         -- Not filtered to live shops: when a shop is paused or deleted, the
+         -- customers allocated to it are exactly who must be re-matched.
+         SELECT id, lat, lng, serviceable_pincodes, delivery_radius_km, pincode_only,
+                (is_active = true AND deleted_at IS NULL) AS live
            FROM shops
           WHERE id = $1
-            AND is_active = true
-            AND deleted_at IS NULL
        )
        SELECT u.id AS user_id,
               addr.lat,
@@ -373,7 +374,7 @@ export class AllocationRepository {
           AND addr.deleted_at IS NULL
          CROSS JOIN target t
         WHERE (
-                addr.pincode = ANY(t.serviceable_pincodes)
+                (t.live AND addr.pincode = ANY(t.serviceable_pincodes))
                 -- Customers already allocated to this shop must be revisited
                 -- even when they no longer match its (edited) service area:
                 -- recompute is what REMOVES a stale allocation after a PIN is
@@ -383,7 +384,7 @@ export class AllocationRepository {
                    WHERE ua.user_id = u.id AND ua.shop_id = t.id
                 )
                 OR (
-                  NOT t.pincode_only
+                  t.live AND NOT t.pincode_only
                   AND addr.lat IS NOT NULL AND addr.lng IS NOT NULL
                   AND (${EARTH_RADIUS_KM} * acos(
                         LEAST(1.0, GREATEST(-1.0,

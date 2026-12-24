@@ -39,7 +39,7 @@ export default async function adminOrdersRoutes(fastify) {
   // `request.shopId` (see `AdminOrdersService#_assertShopAccess`) —
   // `requireShopScope()` here is what makes `request.shopId` exist to
   // check in the first place.
-  const adminAuthShopScoped = [fastify.authenticate, fastify.requireAdmin, requireShopScope()]
+  const adminAuthShopScoped = [fastify.authenticate, fastify.requireAdminOrStore, requireShopScope()]
 
   fastify.get('/', { schema: listOrdersSchema, preHandler: adminAuthShopScoped }, ctrl.findAll.bind(ctrl))
   fastify.get('/stats-by-status', { schema: statsByStatusSchema, preHandler: adminAuth }, ctrl.getStatsByStatus.bind(ctrl))
