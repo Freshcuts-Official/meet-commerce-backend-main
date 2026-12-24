@@ -131,8 +131,8 @@ export class AdminOrdersService {
     }
   }
 
-  async getStatsByStatus() {
-    return this.repository.getStatsByStatus()
+  async getStatsByStatus(shopId = null) {
+    return this.repository.getStatsByStatus(shopId)
   }
 
   async getSettlementSummary(filters) {
@@ -153,7 +153,7 @@ export class AdminOrdersService {
    * already verified onto the request.
    */
   _assertShopAccess(order, requestShopId) {
-    if (requestShopId && order.shop_id && order.shop_id !== requestShopId) {
+    if (requestShopId && order.shop_id !== requestShopId) {
       throw { statusCode: 403, message: 'This order belongs to a different shop', code: 'CROSS_SHOP_ACCESS_DENIED' }
     }
   }

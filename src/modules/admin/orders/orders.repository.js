@@ -156,15 +156,20 @@ export class AdminOrdersRepository {
     }
   }
 
-  async getStatsByStatus() {
+  /** Counts for one shop, or for all of them when `shopId` is null. */
+  async getStatsByStatus(shopId = null) {
     const { rows } = await query(
-      `SELECT status, COUNT(*)::int AS count FROM orders GROUP BY status`
+      `SELECT status, COUNT(*)::int AS count FROM orders
+        WHERE ($1::uuid IS NULL OR shop_id = $1) GROUP BY status`,
+      [shopId]
     )
     const stats = rows.reduce((acc, r) => { acc[r.status] = r.count; return acc }, {})
 
     const [{ rows: reviewRows }, { rows: recoveredRows }] = await Promise.all([
-      query(`SELECT COUNT(*)::int AS count FROM payments WHERE needs_manual_review = true`),
-      query(`SELECT COUNT(*)::int AS count FROM payments WHERE recovered_from_failed = true`),
+      query(`SELECT COUNT(*)::int AS count FROM payments p JOIN orders o ON o.id = p.order_id
+              WHERE p.needs_manual_review = true AND ($1::uuid IS NULL OR o.shop_id = $1)`, [shopId]),
+      query(`SELECT COUNT(*)::int AS count FROM payments p JOIN orders o ON o.id = p.order_id
+              WHERE p.recovered_from_failed = true AND ($1::uuid IS NULL OR o.shop_id = $1)`, [shopId]),
     ])
     stats.NEEDS_REVIEW = reviewRows[0].count
     stats.RECOVERED = recoveredRows[0].count
@@ -561,7 +566,7 @@ export class AdminOrdersRepository {
     }
   }
 
-  async getOrdersForExport({ status, startDate, endDate }) {
+  async getOrdersForExport({ status, startDate, endDate, shopId = null }) {
     let sql = `
       SELECT o.order_number, o.status, o.total_payable, o.payment_method, o.payment_status,
              o.created_at, u.name AS customer, u.phone, o.delivery_address->>'city' AS city
@@ -574,6 +579,7 @@ export class AdminOrdersRepository {
     if (status) { params.push(status); sql += ` AND o.status = $${idx++}` }
     if (startDate) { params.push(startDate); sql += ` AND o.created_at >= $${idx++}` }
     if (endDate) { params.push(endDate); sql += ` AND o.created_at <= $${idx++}` }
+    if (shopId) { params.push(shopId); sql += ` AND o.shop_id = $${idx++}` }
     sql += ' ORDER BY o.created_at DESC'
 
     const { rows } = await query(sql, params)

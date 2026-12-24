@@ -3,7 +3,7 @@ import { ShopProductsService } from './shop-products.service.js'
 import { ShopProductsRepository } from './shop-products.repository.js'
 import { ManualCreateService } from './manual-create.service.js'
 import { requireShopScope } from '../../middlewares/shop-scope.js'
-import { requirePermission } from '../../middlewares/permission-check.js'
+import { requirePermission, requireStorePermission } from '../../middlewares/permission-check.js'
 
 /**
  * Shop Products routes plugin.
@@ -71,7 +71,7 @@ export default async function shopProductRoutes(fastify) {
   const shopScope = requireShopScope({ requireShop: true })
 
   const readPreHandlers = [fastify.authenticate, shopScope, canRead]
-  const writePreHandlers = [fastify.authenticate, shopScope, canWrite]
+  const writePreHandlers = (perm) => [fastify.authenticate, shopScope, canWrite, requireStorePermission(perm)]
 
   // ── POST / — Create a shop product ──────────────────────
   fastify.post(
@@ -82,7 +82,7 @@ export default async function shopProductRoutes(fastify) {
         summary: 'Create a shop product [Shop Manager+]',
         security: [{ bearerAuth: [] }],
       },
-      preHandler: writePreHandlers,
+      preHandler: writePreHandlers('shop_products.create'),
     },
     controller.create.bind(controller)
   )
@@ -170,7 +170,7 @@ export default async function shopProductRoutes(fastify) {
           },
         },
       },
-      preHandler: writePreHandlers,
+      preHandler: writePreHandlers('shop_products.update'),
     },
     controller.update.bind(controller)
   )
@@ -192,7 +192,7 @@ export default async function shopProductRoutes(fastify) {
           },
         },
       },
-      preHandler: writePreHandlers,
+      preHandler: writePreHandlers('shop_products.update'),
       config: {
         rateLimit: {
           max: 30,
@@ -219,7 +219,7 @@ export default async function shopProductRoutes(fastify) {
           },
         },
       },
-      preHandler: writePreHandlers,
+      preHandler: writePreHandlers('shop_products.delete'),
     },
     controller.delete.bind(controller)
   )

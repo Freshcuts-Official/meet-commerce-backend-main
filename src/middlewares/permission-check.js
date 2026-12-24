@@ -61,6 +61,8 @@
 import { CANONICAL_PERMISSIONS, HQ_ROLE_PERMISSIONS, HQ_ROLES } from '../utils/permissions.js'
 import { emit as emitAudit } from '../utils/audit-log.js'
 import { ERROR_CODES } from '../constants/errors.js'
+import { ROLES } from '../constants/roles.js'
+import { query } from '../config/database.js'
 import { logger } from '../config/logger.js'
 
 /**
@@ -314,4 +316,43 @@ export function requirePermission(perm) {
   })
 
   return permissionPreHandler
+}
+
+const deny = (reply, message) =>
+  reply.code(403).send({ success: false, message, code: ERROR_CODES.PERMISSION_DENIED })
+
+/**
+ * For routes shared by HQ and store logins: HQ passes as before, a store login
+ * needs `perm` in its token. (`requirePermission` also narrows HQ roles.)
+ */
+export function requireStorePermission(perm) {
+  if (!CANONICAL_PERMISSIONS.has(perm)) throw new TypeError(`requireStorePermission: unknown permission '${perm}'`)
+  return async function storePermissionPreHandler(request, reply) {
+    if (request.user?.role !== ROLES.STORE_STAFF) return
+    if (!computeEffectivePermissions(request.user).has(perm)) {
+      return deny(reply, 'Your role does not allow this. Ask the store owner.')
+    }
+  }
+}
+
+/** "Change status" must not be a way around the cancel and refund permissions. */
+export async function guardStoreStatusChange(request, reply) {
+  if (request.user?.role !== ROLES.STORE_STAFF) return
+  const needed = { CANCELLED: 'shop_orders.cancel', REFUNDED: 'shop_orders.refund' }[request.body?.status]
+  if (needed && !computeEffectivePermissions(request.user).has(needed)) {
+    return deny(reply, 'Your role does not allow this. Ask the store owner.')
+  }
+}
+
+/** A store may only hand its orders to its own riders. Runs after shop scope. */
+export async function guardStoreRiders(request, reply) {
+  if (request.user?.role !== ROLES.STORE_STAFF) return
+  const body = request.body || {}
+  const riderIds = [...new Set((body.assignments || [body]).map((a) => a.riderId))]
+  const { rows } = await query(
+    `SELECT rider_id FROM rider_store_assignments
+      WHERE shop_id = $1 AND is_active AND rider_id = ANY($2::uuid[])`,
+    [request.shopId, riderIds]
+  )
+  if (rows.length !== riderIds.length) return deny(reply, 'This rider does not work for your store.')
 }

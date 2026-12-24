@@ -2,6 +2,7 @@ import { AdminOrdersRepository } from './orders.repository.js'
 import { AdminOrdersService } from './orders.service.js'
 import { AdminOrdersController } from './orders.controller.js'
 import { requireShopScope } from '../../../middlewares/shop-scope.js'
+import { guardStoreRiders, guardStoreStatusChange, requireStorePermission } from '../../../middlewares/permission-check.js'
 import {
   listOrdersSchema, statsByStatusSchema, orderDetailSchema,
   updateStatusSchema, assignRiderSchema, bulkAssignSchema,
@@ -40,34 +41,36 @@ export default async function adminOrdersRoutes(fastify) {
   // `requireShopScope()` here is what makes `request.shopId` exist to
   // check in the first place.
   const adminAuthShopScoped = [fastify.authenticate, fastify.requireAdminOrStore, requireShopScope()]
+  // Which store roles may do it. HQ is not affected.
+  const may = (perm, ...guards) => [...adminAuthShopScoped, requireStorePermission(perm), ...guards]
 
-  fastify.get('/', { schema: listOrdersSchema, preHandler: adminAuthShopScoped }, ctrl.findAll.bind(ctrl))
-  fastify.get('/stats-by-status', { schema: statsByStatusSchema, preHandler: adminAuth }, ctrl.getStatsByStatus.bind(ctrl))
+  fastify.get('/', { schema: listOrdersSchema, preHandler: may('shop_orders.view') }, ctrl.findAll.bind(ctrl))
+  fastify.get('/stats-by-status', { schema: statsByStatusSchema, preHandler: may('shop_orders.view') }, ctrl.getStatsByStatus.bind(ctrl))
   // Shop-scoped like the list itself (`adminAuthShopScoped`, not the bare
   // `adminAuth` stats-by-status uses above) — "customer money settled"
   // must respect the dashboard's selected branch, not silently answer for
   // every shop when a shop-scoped user asks.
-  fastify.get('/settlement-summary', { schema: settlementSummarySchema, preHandler: adminAuthShopScoped }, ctrl.getSettlementSummary.bind(ctrl))
-  fastify.get('/export', { schema: exportSchema, preHandler: adminAuth }, ctrl.exportCSV.bind(ctrl))
+  fastify.get('/settlement-summary', { schema: settlementSummarySchema, preHandler: may('shop_transactions.view') }, ctrl.getSettlementSummary.bind(ctrl))
+  fastify.get('/export', { schema: exportSchema, preHandler: may('shop_orders.export') }, ctrl.exportCSV.bind(ctrl))
   fastify.post('/manual', { schema: manualOrderSchema, preHandler: adminAuth }, ctrl.createManualOrder.bind(ctrl))
-  fastify.post('/bulk-assign', { schema: bulkAssignSchema, preHandler: adminAuthShopScoped }, ctrl.bulkAssign.bind(ctrl))
-  fastify.post('/bulk-status', { schema: bulkStatusSchema, preHandler: adminAuthShopScoped }, ctrl.bulkUpdateStatus.bind(ctrl))
-  fastify.post('/bulk-reconcile-payment', { schema: bulkReconcilePaymentsSchema, preHandler: adminAuthShopScoped }, ctrl.bulkReconcilePayments.bind(ctrl))
-  fastify.get('/:id', { schema: orderDetailSchema, preHandler: adminAuthShopScoped }, ctrl.findById.bind(ctrl))
-  fastify.get('/:id/notes', { schema: orderNotesListSchema, preHandler: adminAuthShopScoped }, ctrl.getOrderNotes.bind(ctrl))
-  fastify.post('/:id/notes', { schema: addOrderNoteSchema, preHandler: adminAuthShopScoped }, ctrl.addOrderNote.bind(ctrl))
-  fastify.put('/:id/status', { schema: updateStatusSchema, preHandler: adminAuthShopScoped }, ctrl.updateStatus.bind(ctrl))
-  fastify.put('/:id/reschedule', { schema: rescheduleOrderSchema, preHandler: adminAuthShopScoped }, ctrl.rescheduleDelivery.bind(ctrl))
-  fastify.put('/:id/assign-rider', { schema: assignRiderSchema, preHandler: adminAuthShopScoped }, ctrl.assignRider.bind(ctrl))
-  fastify.get('/:id/invoice', { schema: invoiceSchema, preHandler: adminAuthShopScoped }, ctrl.getInvoice.bind(ctrl))
-  fastify.get('/:id/packing-slip', { schema: packingSlipSchema, preHandler: adminAuthShopScoped }, ctrl.getPackingSlip.bind(ctrl))
-  fastify.post('/:id/refund', { schema: refundOrderSchema, preHandler: adminAuthShopScoped }, ctrl.refundOrder.bind(ctrl))
-  fastify.post('/:id/cancel', { schema: cancelOrderSchema, preHandler: adminAuthShopScoped }, ctrl.cancelOrder.bind(ctrl))
-  fastify.post('/:id/reconcile-payment', { schema: reconcilePaymentSchema, preHandler: adminAuthShopScoped }, ctrl.reconcilePayment.bind(ctrl))
-  fastify.get('/:id/razorpay-details', { schema: razorpayDetailsSchema, preHandler: adminAuthShopScoped }, ctrl.getRazorpayDetails.bind(ctrl))
+  fastify.post('/bulk-assign', { schema: bulkAssignSchema, preHandler: may('shop_orders.assign_rider', guardStoreRiders) }, ctrl.bulkAssign.bind(ctrl))
+  fastify.post('/bulk-status', { schema: bulkStatusSchema, preHandler: may('shop_orders.update_status', guardStoreStatusChange) }, ctrl.bulkUpdateStatus.bind(ctrl))
+  fastify.post('/bulk-reconcile-payment', { schema: bulkReconcilePaymentsSchema, preHandler: may('shop_orders.refund') }, ctrl.bulkReconcilePayments.bind(ctrl))
+  fastify.get('/:id', { schema: orderDetailSchema, preHandler: may('shop_orders.view') }, ctrl.findById.bind(ctrl))
+  fastify.get('/:id/notes', { schema: orderNotesListSchema, preHandler: may('shop_orders.view') }, ctrl.getOrderNotes.bind(ctrl))
+  fastify.post('/:id/notes', { schema: addOrderNoteSchema, preHandler: may('shop_orders.update_status') }, ctrl.addOrderNote.bind(ctrl))
+  fastify.put('/:id/status', { schema: updateStatusSchema, preHandler: may('shop_orders.update_status', guardStoreStatusChange) }, ctrl.updateStatus.bind(ctrl))
+  fastify.put('/:id/reschedule', { schema: rescheduleOrderSchema, preHandler: may('shop_orders.update_status') }, ctrl.rescheduleDelivery.bind(ctrl))
+  fastify.put('/:id/assign-rider', { schema: assignRiderSchema, preHandler: may('shop_orders.assign_rider', guardStoreRiders) }, ctrl.assignRider.bind(ctrl))
+  fastify.get('/:id/invoice', { schema: invoiceSchema, preHandler: may('shop_orders.view') }, ctrl.getInvoice.bind(ctrl))
+  fastify.get('/:id/packing-slip', { schema: packingSlipSchema, preHandler: may('shop_orders.view') }, ctrl.getPackingSlip.bind(ctrl))
+  fastify.post('/:id/refund', { schema: refundOrderSchema, preHandler: may('shop_orders.refund') }, ctrl.refundOrder.bind(ctrl))
+  fastify.post('/:id/cancel', { schema: cancelOrderSchema, preHandler: may('shop_orders.cancel') }, ctrl.cancelOrder.bind(ctrl))
+  fastify.post('/:id/reconcile-payment', { schema: reconcilePaymentSchema, preHandler: may('shop_orders.refund') }, ctrl.reconcilePayment.bind(ctrl))
+  fastify.get('/:id/razorpay-details', { schema: razorpayDetailsSchema, preHandler: may('shop_transactions.view') }, ctrl.getRazorpayDetails.bind(ctrl))
   // Manual payment settlement (cash/UPI collected outside the rider app /
   // online-payment flow) — see AdminOrdersService#recordSettlement.
-  fastify.get('/:id/settlements', { schema: settlementInfoSchema, preHandler: adminAuthShopScoped }, ctrl.getSettlementInfo.bind(ctrl))
-  fastify.post('/:id/settlements', { schema: recordSettlementSchema, preHandler: adminAuthShopScoped }, ctrl.recordSettlement.bind(ctrl))
-  fastify.post('/:id/settlements/:entryId/reverse', { schema: reverseSettlementSchema, preHandler: adminAuthShopScoped }, ctrl.reverseSettlement.bind(ctrl))
+  fastify.get('/:id/settlements', { schema: settlementInfoSchema, preHandler: may('shop_transactions.view') }, ctrl.getSettlementInfo.bind(ctrl))
+  fastify.post('/:id/settlements', { schema: recordSettlementSchema, preHandler: may('shop_orders.refund') }, ctrl.recordSettlement.bind(ctrl))
+  fastify.post('/:id/settlements/:entryId/reverse', { schema: reverseSettlementSchema, preHandler: may('shop_orders.refund') }, ctrl.reverseSettlement.bind(ctrl))
 }

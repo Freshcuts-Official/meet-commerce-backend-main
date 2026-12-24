@@ -15,7 +15,7 @@ export class AdminOrdersController {
   }
 
   async getStatsByStatus(request, reply) {
-    const data = await this.service.getStatsByStatus()
+    const data = await this.service.getStatsByStatus(request.shopId ?? null)
     return reply.send(success(data, 'Order stats by status'))
   }
 
@@ -125,7 +125,7 @@ export class AdminOrdersController {
 
   async exportCSV(request, reply) {
     try {
-      const buffer = await this.service.exportCSV(request.query)
+      const buffer = await this.service.exportCSV({ ...request.query, shopId: request.shopId ?? null })
       return reply.type('text/csv').header('Content-Disposition', 'attachment; filename=orders-export.csv').send(buffer)
     } catch (err) {
       return reply.code(err.statusCode || 500).send(error(err.message))
