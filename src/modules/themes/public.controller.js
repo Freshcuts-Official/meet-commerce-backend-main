@@ -375,7 +375,8 @@ export class PublicThemeController {
 
     const allocatedShopIds = await this._resolveAllocatedShopIds(request)
     const clientETag = request.headers['if-none-match']
-    const cacheKey = `${getSectionPublicCacheKey(storeKey, tabKey)}:${shopBucketKey(allocatedShopIds)}:${priceMode}`
+    const drawsDoodles = supportsDoodleSections(request.query?.features)
+    const cacheKey = `${getSectionPublicCacheKey(storeKey, tabKey)}:${shopBucketKey(allocatedShopIds)}:${priceMode}${drawsDoodles ? ':doodle' : ''}`
 
     const cached = await redis.get(cacheKey)
     if (cached) {
@@ -398,7 +399,7 @@ export class PublicThemeController {
       return error('Tab not found', 'NOT_FOUND')
     }
 
-    const { rows } = await query(
+    const { rows: storedSections } = await query(
       `SELECT
          id,
          section_type AS type,
@@ -418,6 +419,7 @@ export class PublicThemeController {
        ORDER BY sort_order ASC`,
       [tab.id, shopId]
     )
+    const rows = drawsDoodles ? storedSections : withoutDoodleSections(storedSections)
 
     // Resolve products for sections that have product_ids or category_ids in merch_binding.
     // Without this step the mobile receives only IDs and renders nothing.
@@ -609,6 +611,26 @@ export function buildTabManifestResponse(storeKey, rows, shopId = null) {
     shop_id: shopId,
     tabs,
   }
+}
+
+// Sections only app versions from 2026-12 can draw. Earlier versions show an
+// unknown type as an empty grey banner, so they must never receive one; newer
+// versions ask for them with ?features=doodle.
+const DOODLE_SECTION_TYPES = new Set([
+  'doodle_cuts',
+  'doodle_dishes',
+  'doodle_products',
+  'shop_to_door',
+  'coupon_ticket',
+  'doodle_footer',
+])
+
+export function supportsDoodleSections(features) {
+  return `${features ?? ''}`.split(',').some((feature) => feature.trim() === 'doodle')
+}
+
+export function withoutDoodleSections(sections) {
+  return sections.filter((section) => !DOODLE_SECTION_TYPES.has(section.type))
 }
 
 // The settings that describe HOW the fallback's header image is laid out

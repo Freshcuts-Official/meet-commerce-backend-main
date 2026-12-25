@@ -128,6 +128,8 @@ export default async function publicThemeRoutes(fastify) {
             enum: ['zepto', 'off_zone', 'super_mall', 'cafe'],
           },
           priceMode: { type: 'string', enum: ['retail', 'wholesale'] },
+          // Comma-separated abilities of the client, e.g. "doodle"
+          features: { type: 'string', maxLength: 100 },
         },
       },
       response: {

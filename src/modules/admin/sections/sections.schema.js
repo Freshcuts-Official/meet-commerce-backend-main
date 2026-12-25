@@ -1,4 +1,4 @@
-const SECTION_TYPES = [
+export const SECTION_TYPES = [
   'animated_banner',
   'fee_strip',
   'seasonal_mosaic',
@@ -12,6 +12,13 @@ const SECTION_TYPES = [
   'custom_banner',
   'text_header',
   'spacer',
+  // Doodle sections (customer app 2026-12): drawn in the app, content from config
+  'doodle_cuts',
+  'doodle_dishes',
+  'doodle_products',
+  'shop_to_door',
+  'coupon_ticket',
+  'doodle_footer',
 ]
 
 const merchBindingSchema = {
