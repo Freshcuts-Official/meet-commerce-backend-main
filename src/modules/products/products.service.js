@@ -1,3 +1,4 @@
+import { ALL_PRODUCTS } from "./products.repository.js";
 import { clearCatalogListCaches } from "../../utils/catalogCaches.js";
 import { salePriceProblem } from "../../utils/effectivePrice.js";
 import crypto from "node:crypto";
@@ -20,7 +21,7 @@ const CACHE_TTL_DETAIL = 900; // 15 min for single product
 const CACHE_TTL_SUGGESTION_CATEGORIES = 3600; // 1 hr — admin-configured pair-with category rules change rarely
 // Price projection now comes exclusively from the store listing for scoped
 // customers, so v4 payloads can contain an obsolete master-catalog sale.
-const CACHE_VERSION = "v5";
+const CACHE_VERSION = "v6"; // v6: payloads carry the owner store
 
 /**
  * Hash a sorted array of UUIDs to a short stable token suitable for use
@@ -110,6 +111,9 @@ export class ProductsService {
    */
   async _resolveAllocatedShopIds(customerContext) {
     if (Array.isArray(customerContext?.shopIds)) return customerContext.shopIds;
+    if (customerContext?.allProducts) return ALL_PRODUCTS;
+    if (customerContext?.ownerShopId)
+      return { ownerShopId: customerContext.ownerShopId };
     if (!customerContext || !customerContext.userId) return null;
     try {
       // A customer has one active storefront: the primary match for their
@@ -141,6 +145,8 @@ export class ProductsService {
    * @returns {string}
    */
   _scopeKey(allocatedShopIds) {
+    if (allocatedShopIds === ALL_PRODUCTS) return "all";
+    if (allocatedShopIds?.ownerShopId) return `own:${allocatedShopIds.ownerShopId}`;
     if (!Array.isArray(allocatedShopIds)) return "anon";
     return `c:${hashShopIds(allocatedShopIds)}`;
   }
@@ -755,7 +761,7 @@ export class ProductsService {
   /**
    * Update product [ADMIN]
    */
-  async update(id, data, adminId = null, ip = null) {
+  async update(id, data, adminId = null, ip = null, { keepPhotoFiles = false } = {}) {
     const existing = await this.repo.findById(id);
     if (!existing) return { success: false, message: "Product not found" };
 
@@ -798,8 +804,9 @@ export class ProductsService {
     // failed delete never leaves the record pointing at a missing asset,
     // and never fails the update that already landed.
     if (
-      updateData.images !== undefined ||
-      updateData.thumbnailUrl !== undefined
+      !keepPhotoFiles &&
+      (updateData.images !== undefined ||
+        updateData.thumbnailUrl !== undefined)
     ) {
       await this._deleteOrphanedImages(existing, updateData);
     }

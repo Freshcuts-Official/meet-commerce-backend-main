@@ -329,6 +329,9 @@ export class CategoriesRepository {
       }
     }
 
+    // Not a customer: the shared catalogue, never one store's own products.
+    if (!Array.isArray(allocatedShopIds)) conditions.push('p.owner_shop_id IS NULL')
+
     // Customer-facing price/stock must be the shop's own `shop_products`
     // listing, never the master `products.price`/`stock_quantity` — the
     // EXISTS check above only gates VISIBILITY (does some allocated shop

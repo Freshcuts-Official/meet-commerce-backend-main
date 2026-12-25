@@ -208,6 +208,14 @@ export class ShopProductsRepository {
     return rows[0] || null
   }
 
+  async isOwnedByOtherShop(productId, shopId) {
+    const { rows } = await query(
+      'SELECT 1 FROM products WHERE id = $1 AND owner_shop_id IS NOT NULL AND owner_shop_id <> $2',
+      [productId, shopId]
+    )
+    return rows.length > 0
+  }
+
   /**
    * Find an existing shop_product by (shop_id, product_id).
    * Used for duplicate detection on create. Includes soft-deleted records so
@@ -324,6 +332,9 @@ export class ShopProductsRepository {
           p.price         AS product_price,
           p.sale_price    AS product_sale_price,
           p.unit          AS product_unit,
+          p.net_quantity  AS product_net_quantity,
+          p.is_active     AS product_is_active,
+          p.owner_shop_id AS product_owner_shop_id,
           p.sku           AS product_sku,
           COALESCE(p.thumbnail_url, p.images->>0)
                           AS product_image_url,
@@ -389,6 +400,10 @@ export class ShopProductsRepository {
           price: row.product_price ?? null,
           sale_price: row.product_sale_price ?? null,
           unit: row.product_unit ?? null,
+          net_quantity: row.product_net_quantity ?? null,
+          is_active: row.product_is_active ?? true,
+          // Set when this store created the product itself.
+          owner_shop_id: row.product_owner_shop_id ?? null,
           image_url: row.product_image_url ?? null,
           category_id: row.product_category_id ?? null,
           category_name: row.product_category_name ?? null,

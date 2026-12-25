@@ -21,6 +21,9 @@ function normalizeSearchTerms(q) {
     .filter(Boolean)
 }
 
+/** Scope for HQ's own product list and for work on one exact row: every store's products too. */
+export const ALL_PRODUCTS = 'all-products'
+
 /**
  * Customer-scoped visibility predicate (Requirements 1.5, 4.5, 11.5, 14.7).
  *
@@ -31,9 +34,10 @@ function normalizeSearchTerms(q) {
  *   - is on a shop with is_active = true and deleted_at IS NULL
  *
  * The helper appends to the existing `params` array and returns the SQL
- * snippet plus the next placeholder index. Callers that don't want
- * customer scoping (admin queries, anonymous browsing) pass `null` and
- * receive an empty snippet so the master-catalog SQL is unchanged.
+ * snippet plus the next placeholder index. Other scopes:
+ *   - null                → HQ's shared catalogue only
+ *   - { ownerShopId }     → the shared catalogue plus that store's own products
+ *   - ALL_PRODUCTS        → everything
  *
  * Implementation notes:
  *   - Uses idx_shop_products_shop_available (shop_id, is_available)
@@ -50,7 +54,17 @@ function normalizeSearchTerms(q) {
  */
 export function buildCustomerVisibilitySnippet(allocatedShopIds, params, startIdx) {
   if (!Array.isArray(allocatedShopIds)) {
-    return { sql: '', nextIdx: startIdx }
+    if (allocatedShopIds === ALL_PRODUCTS) return { sql: '', nextIdx: startIdx }
+    // A store's own products are left out unless the caller asked for them,
+    // so a new screen or picker cannot show them by accident.
+    if (allocatedShopIds?.ownerShopId) {
+      params.push(allocatedShopIds.ownerShopId)
+      return {
+        sql: `AND (p.owner_shop_id IS NULL OR p.owner_shop_id = $${startIdx})`,
+        nextIdx: startIdx + 1,
+      }
+    }
+    return { sql: 'AND p.owner_shop_id IS NULL', nextIdx: startIdx }
   }
   // Empty allocations → caller is expected to short-circuit; we still emit a
   // predicate that matches no rows in case we get here defensively.
@@ -60,7 +74,8 @@ export function buildCustomerVisibilitySnippet(allocatedShopIds, params, startId
   params.push(allocatedShopIds)
   const idx = startIdx
   return {
-    sql: `AND EXISTS (
+    // A product switched off is off for customers, wherever it is listed.
+    sql: `AND p.is_active = true AND EXISTS (
       SELECT 1
         FROM shop_products sp
         JOIN shops s ON s.id = sp.shop_id
@@ -279,6 +294,7 @@ export class ProductsRepository {
             p.created_at,
             c.name AS category_name,
             pf.name AS family_name,
+            p.owner_shop_id, (SELECT os.name FROM shops os WHERE os.id = p.owner_shop_id) AS owner_shop_name,
             ${optionCountExpr} AS option_count,
             ROW_NUMBER() OVER (
               PARTITION BY COALESCE(p.product_family_id, p.id)
@@ -298,7 +314,7 @@ export class ProductsRepository {
                is_default_option, food_type, origin_tag, cut_type, piece_count, skin_type,
                custom_badges, display_delivery_minutes, cut_options, piece_options,
                avg_rating, rating_count, net_quantity,
-               category_name, family_name, option_count
+               category_name, family_name, option_count, owner_shop_id, owner_shop_name
         FROM ranked
         WHERE rn = 1
         ORDER BY ${orderBy.replace(/p\./g, '')}
@@ -344,6 +360,7 @@ export class ProductsRepository {
         p.avg_rating, p.rating_count, p.net_quantity,
         c.name AS category_name,
         pf.name AS family_name,
+        p.owner_shop_id, (SELECT os.name FROM shops os WHERE os.id = p.owner_shop_id) AS owner_shop_name,
         ${optionCountExpr} AS option_count
        FROM products p
        LEFT JOIN categories c ON c.id = p.category_id
@@ -732,7 +749,8 @@ export class ProductsRepository {
    * @param {string[]|null} [allocatedShopIds] - Customer scoping; when set
    *   the product is only returned if at least one allocated shop carries it.
    */
-  async findById(id, allocatedShopIds = null, priceMode = 'retail') {
+  // No scope means "this exact row" (edits, deletes). Readers pass one.
+  async findById(id, allocatedShopIds = ALL_PRODUCTS, priceMode = 'retail') {
     const params = [id]
     const visibility = buildCustomerVisibilitySnippet(
       allocatedShopIds,
@@ -764,6 +782,7 @@ export class ProductsRepository {
                    AND sib.product_family_id IS NOT NULL
                    AND sib.is_active = true), 1) AS option_count,
               (SELECT json_agg(v) FROM product_variants v WHERE v.product_id = p.id) AS variants,
+              p.owner_shop_id, (SELECT os.name FROM shops os WHERE os.id = p.owner_shop_id) AS owner_shop_name,
               p.created_at, p.updated_at
        FROM products p
        LEFT JOIN categories c ON c.id = p.category_id
@@ -814,6 +833,7 @@ export class ProductsRepository {
                    AND sib.product_family_id IS NOT NULL
                    AND sib.is_active = true), 1) AS option_count,
               (SELECT json_agg(v) FROM product_variants v WHERE v.product_id = p.id) AS variants,
+              p.owner_shop_id, (SELECT os.name FROM shops os WHERE os.id = p.owner_shop_id) AS owner_shop_name,
               p.created_at, p.updated_at
        FROM products p
        LEFT JOIN categories c ON c.id = p.category_id
@@ -1224,8 +1244,8 @@ export class ProductsRepository {
          avg_rating, rating_count, is_authentic,
          product_family_id, option_label, option_sort_order, is_default_option,
          food_type, origin_tag, custom_badges, display_delivery_minutes, cut_options, piece_options,
-         cut_type, piece_count, skin_type)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,$38,$39,$40,$41,$42,$43,$44,$45,$46,$47,$48,$49,$50,$51,$52)
+         cut_type, piece_count, skin_type, owner_shop_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,$38,$39,$40,$41,$42,$43,$44,$45,$46,$47,$48,$49,$50,$51,$52,$53)
        RETURNING id, name, slug, price, sale_price, stock_quantity, unit,
                  thumbnail_url, category_id, is_featured, is_active, sku, created_at`,
       [
@@ -1255,6 +1275,7 @@ export class ProductsRepository {
         data.displayDeliveryMinutes || null,
         JSON.stringify(data.cutOptions || []), JSON.stringify(data.pieceOptions || []),
         data.cutType || null, data.pieceCount || null, data.skinType || 'NONE',
+        data.ownerShopId || null,
       ]
     )
 

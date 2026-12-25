@@ -32,7 +32,7 @@ export class ProductBulkImportRepository {
     const { rows } = await query(
       `SELECT p.id, p.name, p.sku, p.unit, p.category_id, p.is_active, p.deleted_at
          FROM products p
-        WHERE ${conditions.join(' OR ')}`,
+        WHERE p.owner_shop_id IS NULL AND (${conditions.join(' OR ')})`,
       params
     )
     return rows

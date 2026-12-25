@@ -18,6 +18,8 @@ export const listProductsSchema = {
       maxPrice: { type: 'number', minimum: 0 },
       inStock: { type: 'boolean' },
       groupOptions: { type: 'boolean', default: false },
+      // 'all' (HQ only) adds products that belong to one store
+      ownership: { type: 'string', enum: ['shared', 'all'], default: 'shared' },
       priceMode: { type: 'string', enum: ['retail', 'wholesale'], default: 'retail' },
     },
   },
@@ -65,6 +67,8 @@ export const listProductsSchema = {
               custom_badges: { type: 'array', items: { type: 'string' }, nullable: true },
               display_delivery_minutes: { type: 'integer', nullable: true },
               net_quantity: { type: 'string', nullable: true },
+              owner_shop_id: { type: 'string', nullable: true },
+              owner_shop_name: { type: 'string', nullable: true },
               avg_rating: { type: 'number', nullable: true },
               rating_count: { type: 'integer', nullable: true },
               // Meat-specific — not part of Bakaloo's own schema (see migration 114).

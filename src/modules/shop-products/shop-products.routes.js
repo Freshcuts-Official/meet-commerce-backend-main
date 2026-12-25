@@ -2,6 +2,11 @@ import { ShopProductsController } from './shop-products.controller.js'
 import { ShopProductsService } from './shop-products.service.js'
 import { ShopProductsRepository } from './shop-products.repository.js'
 import { ManualCreateService } from './manual-create.service.js'
+import { OwnProductsService } from './own-products.service.js'
+import { ProductsRepository } from '../products/products.repository.js'
+import { createProductSchema, updateProductSchema } from '../products/products.schema.js'
+import { ProductsService } from '../products/products.service.js'
+import { error, success } from '../../utils/apiResponse.js'
 import { requireShopScope } from '../../middlewares/shop-scope.js'
 import { requirePermission, requireStorePermission } from '../../middlewares/permission-check.js'
 
@@ -251,6 +256,49 @@ export async function shopProductsNestedRoutes(fastify) {
   const manualCreateService = new ManualCreateService({ repository })
   const controller = new ShopProductsController(service, manualCreateService)
   const shopScope = requireShopScope({ requireShop: true })
+  const ownProducts = new OwnProductsService({
+    productsService: new ProductsService(new ProductsRepository()),
+    shopProducts: repository,
+  })
+
+  // ── The store's own products (own-products.service.js) ──
+  // Owner and Manager have create/delete by default, Staff and View only don't.
+  const OWN_STATUS = { OWN_PRODUCT_NOT_FOUND: 404, OWN_PRODUCT_EXISTS: 409 }
+  const uuid = { type: 'string', format: 'uuid' }
+  const ownRoute = (perm, { body, params, summary }, run) => ({
+    schema: {
+      tags: ['Shop Products'],
+      summary,
+      security: [{ bearerAuth: [] }],
+      params: { type: 'object', required: Object.keys(params), properties: params },
+      ...(body && { body }),
+    },
+    preHandler: [fastify.authenticate, shopScope, requirePermission(perm)],
+    config: { requiredPermission: perm, rateLimit: { max: 30, timeWindow: '1 minute' } },
+    handler: async (request, reply) => {
+      if (!request.shopId) return reply.code(400).send(error('Choose a store first', 'SHOP_ID_REQUIRED'))
+      const result = await run(request, controller._actor(request))
+      if (!result.success) {
+        return reply.code(OWN_STATUS[result.code] || 400).send(error(result.message, result.code))
+      }
+      return reply.code(request.method === 'POST' ? 201 : 200).send(success(result.product ?? null, 'Saved'))
+    },
+  })
+  fastify.post('/own', ownRoute(
+    'shop_products.create',
+    { summary: 'Create a product only this store sells', params: { shopId: uuid }, body: createProductSchema.body },
+    (request, actor) => ownProducts.create(request.shopId, request.body, actor)
+  ))
+  fastify.put('/own/:productId', ownRoute(
+    'shop_products.create',
+    { summary: "Edit one of the store's own products", params: { shopId: uuid, productId: uuid }, body: updateProductSchema.body },
+    (request, actor) => ownProducts.update(request.shopId, request.params.productId, request.body, actor)
+  ))
+  fastify.delete('/own/:productId', ownRoute(
+    'shop_products.delete',
+    { summary: "Delete one of the store's own products", params: { shopId: uuid, productId: uuid } },
+    (request, actor) => ownProducts.remove(request.shopId, request.params.productId, actor)
+  ))
 
   // POST /manual — Manual product creation (R23.15–R23.24)
   // Creates a master Product + Shop_Product + initial stock_movement

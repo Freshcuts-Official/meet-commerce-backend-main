@@ -499,7 +499,8 @@ export class AdminOrdersRepository {
              FROM products p
              LEFT JOIN shop_products sp
                ON sp.product_id = p.id AND sp.shop_id = $2 AND sp.deleted_at IS NULL
-            WHERE p.id = $1 AND p.is_active = true`,
+            WHERE p.id = $1 AND p.is_active = true
+              AND (p.owner_shop_id IS NULL OR p.owner_shop_id = $2)`,
           [item.productId, shopId ?? null]
         )
         if (!product) throw { statusCode: 400, message: `Product ${item.productId} not found` }

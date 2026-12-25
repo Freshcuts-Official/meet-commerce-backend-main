@@ -401,8 +401,10 @@ export class VendorProcurementRepository {
               r.required_delivery_at, r.response_deadline, r.offer_total, r.quality_instructions,
               rec.status AS recipient_status, rec.responded_at AS recipient_responded_at, rec.viewed_at AS recipient_viewed_at,
               s.name AS shop_name, s.city AS shop_city,
-              (SELECT jsonb_agg(jsonb_build_object('item_name', i.item_name, 'requested_quantity', i.requested_quantity, 'unit', i.unit))
-                 FROM procurement_request_items i WHERE i.request_id = r.id) AS item_summary
+              (SELECT jsonb_agg(jsonb_build_object('item_name', i.item_name, 'requested_quantity', i.requested_quantity, 'unit', i.unit, 'product_image_url', p.thumbnail_url))
+                 FROM procurement_request_items i
+                 LEFT JOIN products p ON p.id = i.product_id
+                WHERE i.request_id = r.id) AS item_summary
          FROM procurement_recipients rec
          JOIN procurement_requests r ON r.id = rec.request_id
          JOIN shops s ON s.id = r.shop_id
@@ -1235,7 +1237,14 @@ export class VendorProcurementRepository {
     if (!supply) return null
 
     const [items, events, evidence] = await Promise.all([
-      query(`SELECT * FROM procurement_supply_order_items WHERE supply_order_id = $1 ORDER BY created_at, id`, [supplyOrderId]),
+      query(
+        `SELECT i.*, p.thumbnail_url AS product_image_url
+           FROM procurement_supply_order_items i
+           LEFT JOIN products p ON p.id = i.product_id
+          WHERE i.supply_order_id = $1
+          ORDER BY i.created_at, i.id`,
+        [supplyOrderId]
+      ),
       query(`SELECT e.*, u.phone AS actor_phone FROM procurement_supply_events e LEFT JOIN users u ON u.id = e.actor_id WHERE e.supply_order_id = $1 ORDER BY e.created_at, e.id`, [supplyOrderId]),
       query(`SELECT * FROM procurement_evidence WHERE supply_order_id = $1 ORDER BY created_at DESC, id`, [supplyOrderId]),
     ])

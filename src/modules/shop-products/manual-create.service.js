@@ -133,15 +133,17 @@ export class ManualCreateService {
           WHERE LOWER(TRIM(name)) = LOWER(TRIM($1))
             AND LOWER(COALESCE(TRIM(brand), '')) IS NOT DISTINCT FROM LOWER(COALESCE(TRIM($2), ''))
             AND LOWER(TRIM(unit)) = LOWER(TRIM($3))
+            AND owner_shop_id = $4
+            AND deleted_at IS NULL
           LIMIT 1`,
-        [body.name, body.brand || null, body.unit]
+        [body.name, body.brand || null, body.unit, shopId]
       )
 
       if (duplicateCheck.rows.length > 0) {
         await client.query('ROLLBACK')
         return {
           success: false,
-          message: 'A product with this name, brand, and unit already exists in the master catalog',
+          message: 'A product with this name, brand, and unit already exists in your store',
           code: ERROR_CODES.MASTER_PRODUCT_EXISTS,
           existing_product_id: duplicateCheck.rows[0].id,
         }
@@ -154,8 +156,8 @@ export class ManualCreateService {
       const productResult = await client.query(
         `INSERT INTO products (
            name, slug, description, price, sale_price, cost_price,
-           category_id, stock_quantity, unit, images, brand, is_active
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11, true)
+           category_id, stock_quantity, unit, images, brand, is_active, owner_shop_id
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11, true, $12)
          RETURNING id, name, slug, description, price, sale_price,
                    cost_price, category_id, stock_quantity, unit,
                    images, brand, is_active, created_at, updated_at`,
@@ -171,6 +173,7 @@ export class ManualCreateService {
           body.unit,
           imagesJson,
           body.brand || null,
+          shopId,
         ]
       )
       const product = productResult.rows[0]

@@ -225,11 +225,49 @@ export class OlaMapsService {
         points: this._decodePolyline(route.overview_polyline),
         distanceMeters: Math.round(leg.distance),
         durationSeconds: Math.round(leg.duration),
+        steps: this._turnSteps(route.legs),
       }
     } catch (err) {
       logger.warn({ err: err.message }, 'Ola Maps directions request errored')
       return null
     }
+  }
+
+  /**
+   * @private The turns of a route, in riding order, for the rider app's
+   * turn-by-turn view: what to do, where, and into which road.
+   *
+   * Ola's step fields vary by endpoint and plan, so anything unusable is
+   * skipped. An empty list is fine: the app then reads the turns off the
+   * route's own shape.
+   * @returns {Array<{maneuver: string, lat: number, lng: number, road: string|null}>}
+   */
+  _turnSteps(legs) {
+    const steps = []
+    for (const leg of legs ?? []) {
+      for (const step of leg?.steps ?? []) {
+        const m = step?.maneuver
+        const maneuver = typeof m === 'string' ? m : [m?.type, m?.modifier].filter(Boolean).join('-')
+        const at = step?.start_location ?? m?.location
+        const lat = Number(Array.isArray(at) ? at[1] : at?.lat)
+        const lng = Number(Array.isArray(at) ? at[0] : at?.lng)
+        if (!maneuver || !at || !Number.isFinite(lat) || !Number.isFinite(lng)) {
+          continue
+        }
+        steps.push({ maneuver, lat, lng, road: this._roadName(step) })
+      }
+    }
+    return steps
+  }
+
+  /** @private "Turn left onto Rash Behari Avenue" → "Rash Behari Avenue". */
+  _roadName(step) {
+    const text = String(step.instructions ?? step.instruction ?? step.html_instructions ?? '')
+      .replace(/<[^>]*>/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+    const name = step.name || text.match(/\b(?:onto|into|on)\s+(?:the\s+)?(.+?)(?:\s+(?:towards?|for)\s.*)?[.,]?$/i)?.[1]
+    return name && !/unnamed/i.test(name) ? name.trim() : null
   }
 
   /** @private Google/Ola encoded-polyline decoder (precision 5). */

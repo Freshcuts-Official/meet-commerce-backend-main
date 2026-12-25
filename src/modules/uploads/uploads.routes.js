@@ -20,7 +20,6 @@ export default async function uploadsRoutes(fastify) {
     preHandler: [fastify.authenticate],
   }, controller.uploadImage.bind(controller))
 
-  // POST /images — Upload multiple images [ADMIN]
   fastify.post('/video', {
     schema: {
       tags: ['Uploads'],
@@ -31,6 +30,7 @@ export default async function uploadsRoutes(fastify) {
     preHandler: [fastify.authenticate],
   }, controller.uploadVideo.bind(controller))
 
+  // POST /images — product photos [HQ, or a store for its own products]
   fastify.post('/images', {
     schema: {
       tags: ['Uploads'],
@@ -38,7 +38,7 @@ export default async function uploadsRoutes(fastify) {
       security: [{ bearerAuth: [] }],
       consumes: ['multipart/form-data'],
     },
-    preHandler: [fastify.authenticate, fastify.authorize(['ADMIN'])],
+    preHandler: [fastify.authenticate, fastify.requireAdminOrStore],
   }, controller.uploadMultipleImages.bind(controller))
 
   // POST /file — Upload any file (Lottie, etc.) [ADMIN]

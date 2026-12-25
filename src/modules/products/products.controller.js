@@ -54,6 +54,17 @@ export async function resolveCustomerContext(request) {
 }
 
 /**
+ * What a dashboard login may see beyond the shared catalogue: HQ everything,
+ * a store login its own products. Customers keep their storefront scope.
+ */
+function withOwnProducts(context, user) {
+  if (context !== null || !user) return context;
+  if (user.platform_role) return { allProducts: true };
+  const ownerShopId = user.shopId || user.shop_id;
+  return ownerShopId ? { ownerShopId } : null;
+}
+
+/**
  * Products controller — thin HTTP layer
  */
 export class ProductsController {
@@ -63,11 +74,17 @@ export class ProductsController {
 
   /** GET / — List products */
   async list(request, reply) {
-    const customerContext = await resolveCustomerContext(request);
+    const { ownership, ...filters } = request.query;
+    const context = await resolveCustomerContext(request);
+    // Lists show the shared catalogue; only HQ can ask for every store's own.
+    const customerContext =
+      ownership === "all" && request.user?.platform_role
+        ? withOwnProducts(context, request.user)
+        : context;
     const priceMode =
       request.query.priceMode === "wholesale" ? "wholesale" : "retail";
     const result = await this.service.list(
-      { ...request.query, priceMode },
+      { ...filters, priceMode },
       customerContext,
     );
     return reply
@@ -132,7 +149,10 @@ export class ProductsController {
 
   /** GET /:id — Single product */
   async getOne(request, reply) {
-    const customerContext = await resolveCustomerContext(request);
+    const customerContext = withOwnProducts(
+      await resolveCustomerContext(request),
+      request.user,
+    );
     const priceMode =
       request.query.priceMode === "wholesale" ? "wholesale" : "retail";
     const product = await this.service.getByIdOrSlug(

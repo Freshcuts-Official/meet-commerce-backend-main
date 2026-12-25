@@ -508,6 +508,12 @@ export class ShopProductsService {
     const auth = this.authorizeMutation(actor)
     if (!auth.ok) return { success: false, message: auth.message, code: auth.code }
 
+    // Another store's own product does not exist as far as this store knows.
+    // (The database refuses it too: migration 160.)
+    if (await this.repo.isOwnedByOtherShop?.(data.product_id, shopId)) {
+      return { success: false, message: 'Product not found', code: ERROR_CODES.PRODUCT_NOT_FOUND }
+    }
+
     // Requirement 3.2 — UNIQUE(shop_id, product_id)
     const existing = await this.repo.findByShopAndProduct(
       shopId,

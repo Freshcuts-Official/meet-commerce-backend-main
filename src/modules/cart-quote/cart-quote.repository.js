@@ -66,7 +66,7 @@ export class CartQuoteRepository {
   }
 
   async findProductById(productId) {
-    const { rows } = await query(`SELECT * FROM products WHERE id = $1 LIMIT 1`, [productId])
+    const { rows } = await query(`SELECT * FROM products WHERE id = $1 AND owner_shop_id IS NULL LIMIT 1`, [productId])
     return rows[0] || null
   }
 
